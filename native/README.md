@@ -22,6 +22,15 @@ The Windows native-load check also exposed an upstream null dereference in audio
 device enumeration when no default endpoint exists. The patch guards this case;
 enumeration still returns the available devices without requiring a default.
 
+## Frame callbacks during replay rollover
+
+The frame pool dispatches notifications on a background thread. The upstream
+handler accesses the capture session while the recording thread can close it.
+The frame lifetime patch gives each pool its own reference-counted event and
+atomic timestamp. A pending notification only signals that pool. Stop revokes
+the subscription before closing the session, and the capture thread applies
+cursor changes while retrieving frames.
+
 ## Windows build
 
 Install Visual Studio 2022 Desktop C++, ATL, C++/CLI v143, a Windows SDK and the
