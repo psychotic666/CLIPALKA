@@ -1,3 +1,4 @@
+using Clipalka.Core.Services;
 using Windows.Media.Editing;
 using Windows.Media.MediaProperties;
 using Windows.Media.Transcoding;
@@ -55,7 +56,8 @@ public sealed class ReplayClipExporter
         profile.Video.Height = video.Height;
         profile.Video.FrameRate.Numerator = video.FrameRate.Numerator;
         profile.Video.FrameRate.Denominator = video.FrameRate.Denominator;
-        profile.Video.Bitrate = video.Bitrate > 0 ? video.Bitrate : 60_000_000;
+        profile.Video.Bitrate = RecordingQualityProfile.ReplayExportBitrate(video.Width, video.Height,
+            video.FrameRate.Numerator, video.FrameRate.Denominator, video.Bitrate);
         profile.Audio.SampleRate = 48000;
         profile.Audio.ChannelCount = 2;
         profile.Audio.Bitrate = 192000;

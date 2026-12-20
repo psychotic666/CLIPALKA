@@ -62,7 +62,7 @@ internal sealed class TrayMenu : ContextMenuStrip
         return item;
     }
 
-    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey)
+    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey, bool recovering = false)
     {
         _record.Text = recording ? "Остановить запись" : "Начать запись";
         _record.Image = recording ? _stopImage : _startImage;
@@ -70,7 +70,8 @@ internal sealed class TrayMenu : ContextMenuStrip
         _replay.Enabled = replayReady && !busy;
         _record.ShortcutKeyDisplayString = FormatHotkey(recordHotkey);
         _replay.ShortcutKeyDisplayString = FormatHotkey(replayHotkey);
-        _status.Text = recording ? "● Идёт запись" : replayReady ? "● Буфер активен" : "Буфер выключен";
+        _status.Text = recording ? "● Идёт запись" : replayReady ? "● Буфер активен" :
+            recovering ? "Восстанавливаю replay" : "Буфер выключен";
         if (!SystemInformation.HighContrast)
             _status.ForeColor = Colors.Get(recording ? "DangerBrush" : replayReady ? "SuccessBrush" : "MutedBrush");
         FitToContent();

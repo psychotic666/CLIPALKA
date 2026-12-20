@@ -51,6 +51,6 @@ public sealed class TrayNotificationService : IDisposable
         _icon.Dispose();
     }
 
-    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey)
-        => _menu.UpdateState(recording, replayReady, busy, recordHotkey, replayHotkey);
+    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey, bool recovering)
+        => _menu.UpdateState(recording, replayReady, busy, recordHotkey, replayHotkey, recovering);
 }

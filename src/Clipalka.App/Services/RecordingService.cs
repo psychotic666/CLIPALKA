@@ -14,6 +14,10 @@ public sealed class RecordingService : IAsyncDisposable
     private readonly CaptureTargetService _captureTargets;
     private RecordingSession? _manualSession;
     private RecordingSession? _replaySession;
+    private long _nextReplayAttempt;
+    private long _nextSlowGameRestart;
+    public bool ReplayRequested { get; private set; }
+    public bool IsRecoveringReplay => ReplayRequested && !IsReplayBuffering;
     private bool _microphoneMuted;
     private CaptureDiagnosticWriter? _diagnostics;
     private readonly HashSet<string> _diagnosticFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +36,7 @@ public sealed class RecordingService : IAsyncDisposable
             var root = RecordingPathService.EnsureOutputDirectory(settings.OutputDirectory);
             if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace < 3L * 1024 * 1024 * 1024)
                 throw new IOException("Для диагностики нужно не менее 3 ГБ свободного места.");
+            ReplayRequested = false;
             await StopReplayCoreAsync();
             var path = Path.Combine(root, "Diagnostics", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + "_" + Guid.NewGuid().ToString("N")[..6]);
             _diagnostics = new CaptureDiagnosticWriter(path);
@@ -136,7 +141,7 @@ public sealed class RecordingService : IAsyncDisposable
     }
 
     public bool IsRecording => _manualSession is { HasFailed: false };
-    public bool IsReplayBuffering => _replaySession is { HasFailed: false };
+    public bool IsReplayBuffering => _replaySession is { HasEnded: false };
     public bool IsMicrophoneMuted => _microphoneMuted;
     public string? RecordingCaptureName => _manualSession?.Target.Name;
     public TimeSpan RecordingElapsed => _manualSession?.Elapsed ?? TimeSpan.Zero;
@@ -163,8 +168,7 @@ public sealed class RecordingService : IAsyncDisposable
 
             var directory = RecordingPathService.EnsureOutputDirectory(settings.OutputDirectory);
             var target = _captureTargets.Resolve(settings, CapturePurpose.ManualRecording);
-            var captureName = _captureTargets.GetActiveApplicationName() ?? target.Name;
-            var path = RecordingPathService.CreateCapturePath(directory, captureName, false);
+            var path = RecordingPathService.CreateCapturePath(directory, target.Name, false);
             _manualSession = await StartSessionAsync(settings, target, path, false);
             StatusChanged?.Invoke(this, $"Идёт запись: {target.Name}");
             return null;
@@ -180,14 +184,11 @@ public sealed class RecordingService : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            if (_replaySession is not null)
-            {
-                return;
-            }
-
-            var target = _captureTargets.Resolve(settings, CapturePurpose.ReplayBuffer);
+            if (IsDiagnosing || IsReplayBuffering) return;
+            ReplayRequested = true;
+            _nextReplayAttempt = 0;
             DeleteReplayTemporaryFiles();
-            _replaySession = await StartSessionAsync(settings, target, CreateReplayTemporaryPath(), true);
+            await RestoreReplayAsync(settings);
             StatusChanged?.Invoke(this, $"Replay-буфер активен: последние {settings.ReplaySeconds} секунд");
         }
         finally
@@ -201,6 +202,7 @@ public sealed class RecordingService : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
+            ReplayRequested = false;
             if (_diagnostics is not null) { await StopDiagnosticsCoreAsync(); return; }
             await StopReplayCoreAsync();
             StatusChanged?.Invoke(this, "Replay-буфер выключен");
@@ -215,9 +217,40 @@ public sealed class RecordingService : IAsyncDisposable
     {
         var session = _replaySession;
         _replaySession = null;
+        ClearCompletedReplaySegments();
         if (session is null) return;
-        try { await session.StopAsync(); }
-        finally { session.Dispose(); DeleteIfExists(session.OutputPath); ClearCompletedReplaySegments(); }
+        try { if (!session.HasEnded) await session.StopAsync(); }
+        finally { session.Dispose(); DeleteIfExists(session.OutputPath); }
+    }
+
+    // Called under _gate. A failed native session is already stopped and must
+    // be released before a new encoder can be allocated.
+    private async Task RestoreReplayAsync(AppSettings settings)
+    {
+        var previous = _replaySession;
+        if (previous is not null)
+        {
+            _replaySession = null;
+            previous.Dispose();
+            if (previous.HasFailed) DeleteIfExists(previous.OutputPath);
+            else _completedReplaySegments.Enqueue(new CompletedReplaySegment(previous.OutputPath, DateTimeOffset.UtcNow));
+        }
+
+        var target = _captureTargets.Resolve(settings, CapturePurpose.ReplayBuffer,
+            previous?.Target.IsApplication == true ? previous.Target : null);
+        if (previous is null || !previous.Target.SameSource(target)) ClearCompletedReplaySegments();
+        CleanupExpiredReplaySegments(settings.ReplaySeconds);
+        try
+        {
+            _replaySession = await StartSessionAsync(settings, target, CreateReplayTemporaryPath(), true);
+        }
+        catch (Exception error) when (target.IsApplication && !_captureTargets.IsTargetAlive(target))
+        {
+            ClearCompletedReplaySegments();
+            var display = _captureTargets.ResolveDisplay(settings);
+            _replaySession = await StartSessionAsync(settings, display, CreateReplayTemporaryPath(), true);
+            StatusChanged?.Invoke(this, $"Окно игры недоступно, записывается монитор. {error.Message}");
+        }
     }
 
     public async Task RefreshReplayTargetAsync(AppSettings settings)
@@ -225,27 +258,30 @@ public sealed class RecordingService : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            if (_replaySession is null)
-            {
-                return;
-            }
-
+            if (!ReplayRequested && !IsDiagnosing) return;
+            if (Environment.TickCount64 < _nextReplayAttempt) return;
             var current = _replaySession;
-            if (current.HasFailed)
+            if (current is null || current.HasEnded)
             {
-                await StopReplayCoreAsync();
+                if (IsDiagnosing)
+                {
+                    await StopDiagnosticsCoreAsync();
+                    return;
+                }
+                await RestoreReplayAsync(settings);
+                StatusChanged?.Invoke(this, $"Replay восстановлен: {ReplayCaptureName}");
                 return;
             }
-            var currentIsAlive = _captureTargets.IsTargetAlive(current.Target);
-            var candidate = _captureTargets.Resolve(settings, CapturePurpose.ReplayBuffer);
+            var candidate = _captureTargets.Resolve(settings, CapturePurpose.ReplayBuffer, current.Target);
             var shouldReplaceTarget = CaptureSelectionPolicy.ShouldReplaceReplayTarget(
                     current.Target.IsApplication,
-                    currentIsAlive,
+                    _captureTargets.IsTargetAlive(current.Target),
                     candidate.IsApplication,
-                    candidate.IsKnownGame,
-                    current.Target.WindowHandle == candidate.WindowHandle);
+                    current.Target.SameSource(candidate));
             var segmentLength = TimeSpan.FromSeconds(Math.Max(40, settings.ReplaySeconds + 10));
-            if (!shouldReplaceTarget && DateTimeOffset.UtcNow - current.StartedAtUtc < segmentLength)
+            var slowGame = current.GameFramesTooSlow(_captureTargets.IsForegroundGame(current.Target));
+            var stalled = current.FramesStalled || (slowGame && Environment.TickCount64 >= _nextSlowGameRestart);
+            if (!shouldReplaceTarget && !stalled && current.Elapsed < segmentLength)
             {
                 CleanupExpiredReplaySegments(settings.ReplaySeconds);
                 return;
@@ -255,12 +291,22 @@ public sealed class RecordingService : IAsyncDisposable
             await RotateReplaySessionAsync(settings, nextTarget, keepFinishedSegment: !shouldReplaceTarget);
             if (shouldReplaceTarget)
             {
-                ClearCompletedReplaySegments();
+                _nextSlowGameRestart = 0;
                 StatusChanged?.Invoke(this, candidate.IsApplication
                     ? $"Replay привязан к игре: {candidate.Name}"
                     : $"Replay переключён на монитор: {candidate.Name}");
             }
+            else if (stalled)
+            {
+                _nextSlowGameRestart = Environment.TickCount64 + 30_000;
+                StatusChanged?.Invoke(this, $"Кадры перестали обновляться. Перезапустил захват: {nextTarget.Name}");
+            }
             CleanupExpiredReplaySegments(settings.ReplaySeconds);
+        }
+        catch
+        {
+            _nextReplayAttempt = Environment.TickCount64 + 5000;
+            throw;
         }
         finally
         {
@@ -273,8 +319,9 @@ public sealed class RecordingService : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            if (_replaySession is null)
+            if (_replaySession is null || _replaySession.HasEnded)
             {
+                if (ReplayRequested) throw new InvalidOperationException("Захват восстанавливается. Буфер пока недоступен.");
                 throw new InvalidOperationException("Сначала включите replay-буфер.");
             }
 
@@ -459,7 +506,13 @@ public sealed class RecordingService : IAsyncDisposable
                 LogFilePath = Path.Combine(_diagnostics.DirectoryPath, "native-recorder.log")
             }
         };
-        options.SourceOptions.RecordingSources.Add(target.Source);
+        // Overlapping encoders must each own their source and its native callbacks.
+        options.SourceOptions.RecordingSources.Add(target.Source switch
+        {
+            WindowRecordingSource window => new WindowRecordingSource(window),
+            DisplayRecordingSource display => new DisplayRecordingSource(display),
+            _ => target.Source
+        });
 
         var recorder = Recorder.CreateRecorder(options);
         var probe = _diagnostics is null ? null : new RecorderDiagnosticProbe(recorder, _diagnostics,
@@ -494,7 +547,11 @@ public sealed class RecordingService : IAsyncDisposable
         {
             try { await session.StopAsync(); }
             catch (Exception e) { _diagnostics?.Log("failed-start-stop", new { path, error = e.Message }); }
-            finally { session.Dispose(); }
+            finally
+            {
+                session.Dispose();
+                if (replay) DeleteIfExists(path);
+            }
             throw;
         }
     }
@@ -550,6 +607,7 @@ public sealed class RecordingService : IAsyncDisposable
         // Keep the previous recording alive until the replacement has actually encoded its first frame.
         var next = await StartSessionAsync(settings, target, CreateReplayTemporaryPath(), true);
         _replaySession = next;
+        if (!keepFinishedSegment) ClearCompletedReplaySegments();
 
         if (current is null)
         {
@@ -558,6 +616,11 @@ public sealed class RecordingService : IAsyncDisposable
 
         await Task.Delay(ReplaySegmentOverlap);
         try { await current.StopAsync(); }
+        catch
+        {
+            DeleteIfExists(current.OutputPath);
+            throw;
+        }
         finally { current.Dispose(); }
         _diagnostics?.Log("rotation-finished", new { previous = current.OutputPath, next = next.OutputPath });
         if (keepFinishedSegment)
@@ -663,6 +726,24 @@ public sealed class RecordingService : IAsyncDisposable
         private string? _failure;
         private readonly Action<string> _failureCallback;
         public bool HasFailed => Volatile.Read(ref _failure) is not null;
+        public bool HasEnded => _stopped.Task.IsCompleted;
+        private long _lastFrameAt;
+        private int _frames;
+        private int _sampleFrames;
+        private long _sampleTime = Environment.TickCount64;
+        public bool FramesStalled => Environment.TickCount64 - Volatile.Read(ref _lastFrameAt) > 15_000;
+
+        public bool GameFramesTooSlow(bool foreground)
+        {
+            var now = Environment.TickCount64;
+            var milliseconds = now - _sampleTime;
+            if (foreground && milliseconds < 8_000) return false;
+            var frames = Volatile.Read(ref _frames);
+            var slow = foreground && (frames - _sampleFrames) * 1000L < milliseconds * 3;
+            _sampleFrames = frames;
+            _sampleTime = now;
+            return slow;
+        }
         private bool _started;
         private readonly RecorderDiagnosticProbe? _probe;
         private readonly CaptureDiagnosticWriter? _diagnostics;
@@ -683,7 +764,7 @@ public sealed class RecordingService : IAsyncDisposable
             _failureCallback = failureCallback;
             Recorder.OnRecordingComplete += OnRecordingComplete;
             Recorder.OnRecordingFailed += OnRecordingFailed;
-            Recorder.OnFrameRecorded += OnFirstFrame;
+            Recorder.OnFrameRecorded += OnFrameRecorded;
         }
 
         public Recorder Recorder { get; }
@@ -693,7 +774,6 @@ public sealed class RecordingService : IAsyncDisposable
         public float MicrophoneVolume { get; set; }
         public float OutputVolume { get; set; }
         public LoopbackAudioSource? OutputAudio { get; init; }
-        public DateTimeOffset StartedAtUtc { get; private set; }
         private readonly System.Diagnostics.Stopwatch _elapsed = new();
         public TimeSpan Elapsed => _elapsed.Elapsed;
 
@@ -702,7 +782,6 @@ public sealed class RecordingService : IAsyncDisposable
             _diagnostics?.Log("record-call", new { OutputPath });
             Recorder.Record(OutputPath);
             _diagnostics?.Log("record-return", new { OutputPath });
-            StartedAtUtc = DateTimeOffset.UtcNow;
             _started = true;
             _elapsed.Start();
         }
@@ -725,7 +804,7 @@ public sealed class RecordingService : IAsyncDisposable
         {
             lock (_lifetime)
             {
-                if (_disposed || _stopRequested || !_started) return;
+                if (_disposed || _stopRequested || !_started || _stopped.Task.IsCompleted) return;
                 _stopRequested = true;
                 Recorder.Stop();
             }
@@ -733,7 +812,12 @@ public sealed class RecordingService : IAsyncDisposable
 
         public Task WaitForFirstFrameAsync() => _firstFrame.WaitAsync(TimeSpan.FromSeconds(8));
 
-        private void OnFirstFrame(object? sender, FrameRecordedEventArgs e) => _firstFrame.FrameArrived();
+        private void OnFrameRecorded(object? sender, FrameRecordedEventArgs e)
+        {
+            Interlocked.Increment(ref _frames);
+            Volatile.Write(ref _lastFrameAt, Environment.TickCount64);
+            _firstFrame.FrameArrived();
+        }
 
         public void Dispose()
         {
@@ -743,7 +827,7 @@ public sealed class RecordingService : IAsyncDisposable
                 _disposed = true;
                 Recorder.OnRecordingComplete -= OnRecordingComplete;
                 Recorder.OnRecordingFailed -= OnRecordingFailed;
-                Recorder.OnFrameRecorded -= OnFirstFrame;
+                Recorder.OnFrameRecorded -= OnFrameRecorded;
                 _probe?.Dispose();
                 Recorder.Dispose();
             }

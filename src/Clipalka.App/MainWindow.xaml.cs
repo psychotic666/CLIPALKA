@@ -411,7 +411,12 @@ public partial class MainWindow : Window
 
             if (_settings.StartReplayBufferWithApp)
             {
-                await _recordingService.StartReplayBufferAsync(_settings);
+                try { await _recordingService.StartReplayBufferAsync(_settings); }
+                catch (Exception error)
+                {
+                    SetStatus($"Повторяю запуск replay: {error.Message}");
+                    return;
+                }
                 _captureNotifications.Show(
                     CaptureNotificationKind.Replay,
                     "Replay готов",
@@ -502,7 +507,7 @@ public partial class MainWindow : Window
 
     private async void ToggleReplayButton_Click(object sender, RoutedEventArgs e) => await RunUiActionAsync(async () =>
     {
-        if (_recordingService.IsReplayBuffering) await _recordingService.StopReplayBufferAsync();
+        if (_recordingService.ReplayRequested || _recordingService.IsDiagnosing) await _recordingService.StopReplayBufferAsync();
         else await _recordingService.StartReplayBufferAsync(_settings);
     });
 
@@ -546,7 +551,7 @@ public partial class MainWindow : Window
                 }
                 else await _recordingService.UpdateAudioLevelsAsync(_settings);
             }
-            else if (_settings.StartReplayBufferWithApp)
+            else if (_recordingService.ReplayRequested || (!previous.StartReplayBufferWithApp && _settings.StartReplayBufferWithApp))
             {
                 await _recordingService.StartReplayBufferAsync(_settings);
             }
@@ -757,7 +762,8 @@ public partial class MainWindow : Window
     private async void ReplayTargetTimer_Tick(object? sender, EventArgs e)
     {
         UpdateUi();
-        if (_isBusy || _isRefreshingReplayTarget || _isClosing || !_recordingService.IsReplayBuffering)
+        if (_isBusy || _isRefreshingReplayTarget || _isClosing ||
+            (!_recordingService.ReplayRequested && !_recordingService.IsDiagnosing))
         {
             return;
         }
@@ -943,14 +949,15 @@ public partial class MainWindow : Window
         SaveAllSettingsButton.Content = _settingsDirty ? "Сохранить изменения" : "Сохранить настройки";
         SaveAllSettingsButton.BorderBrush = (Brush)FindResource(_settingsDirty ? "AccentHoverBrush" : "BorderBrush");
         var recording = _recordingService.IsRecording;
+        var recovering = _recordingService.IsRecoveringReplay;
         _trayNotifications.UpdateState(recording, _recordingService.IsReplayBuffering, _isBusy || _recordingService.IsDiagnosing,
-            _settings.RecordHotkey, _settings.ReplayHotkey);
+            _settings.RecordHotkey, _settings.ReplayHotkey, recovering);
         RecordButton.IsEnabled = !_isBusy && !_recordingService.IsDiagnosing;
         SaveAllSettingsButton.IsEnabled = !_isBusy && !recording && !_recordingService.IsDiagnosing && _controllerHotkeys?.IsLearning != true;
         LearnControllerButton.Content = _controllerHotkeys?.IsLearning == true ? "Отменить назначение" : "Назначить сочетание";
         ControllerComboBox.IsEnabled = _controllerHotkeys?.IsLearning != true;
         ToggleReplayButton.IsEnabled = !_isBusy;
-        ToggleReplayButton.Content = _recordingService.IsReplayBuffering ? "Остановить replay" : "Включить replay";
+        ToggleReplayButton.Content = _recordingService.ReplayRequested || _recordingService.IsDiagnosing ? "Остановить replay" : "Включить replay";
         CaptureQualityText.Text = $"{_settings.FramesPerSecond} FPS";
         SourceIdentityIcon.Data = (Geometry)FindResource(_recordingService.IsReplayCapturingApplication ? "GameIcon" : "MonitorGlyph");
         RecordStartGlyph.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
@@ -969,7 +976,7 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetItemStatus(MicrophoneButton, _recordingService.IsMicrophoneMuted ? "Микрофон выключен" : "Микрофон включён");
         System.Windows.Automation.AutomationProperties.SetName(RecordButton, recording ? "Остановить и сохранить запись" : "Начать запись");
         AudioSummaryText.Text = OutputDeviceComboBox.SelectedItem is DeviceOption output ? "Аудио: " + output.DisplayName : "Аудио: системное устройство";
-        ReplayStatusText.Text = _recordingService.IsReplayBuffering ? "Replay активен" : "Replay выключен";
+        ReplayStatusText.Text = recovering ? "Восстанавливаю replay" : _recordingService.IsReplayBuffering ? "Replay активен" : "Replay выключен";
         if (recording) ReplayStatusText.Text = "Идёт запись";
         if (_recordingService.IsDiagnosing) ReplayStatusText.Text = "● Диагностика включена";
         ReplayStatusDot.Fill = (Brush)FindResource(recording ? "DangerBrush" : _recordingService.IsReplayBuffering ? "SuccessBrush" : "SubtleBrush");
@@ -977,9 +984,10 @@ public partial class MainWindow : Window
             : !_recordingService.IsReplayBuffering
             ? "Источник не выбран"
             : _recordingService.ReplayCaptureName ?? "Источник определяется";
-        CaptureStateText.Text = _recordingService.IsReplayBuffering ? "Буфер активен" : "Буфер выключен";
+        CaptureStateText.Text = recovering ? "Восстановление" : _recordingService.IsReplayBuffering ? "Буфер активен" : "Буфер выключен";
         CaptureStateText.Foreground = CaptureStateDot.Fill = (Brush)FindResource(_recordingService.IsReplayBuffering ? "SuccessBrush" : "SubtleBrush");
         CaptureDescriptionText.Text = recording ? "Нажми квадрат, чтобы остановить и сохранить" : !_recordingService.IsReplayBuffering ? "Replay-буфер выключен" : _recordingService.IsReplayCapturingApplication ? "Игра запущена и отслеживается" : "Записывается выбранный монитор";
+        if (recovering && !recording) CaptureDescriptionText.Text = "Повторяю подключение к источнику";
         ReplayButton.IsEnabled = _recordingService.IsReplayBuffering && !_isBusy;
         RecordHotkeyHint.Text = recording
             ? _recordingService.RecordingElapsed.ToString(_recordingService.RecordingElapsed.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss")
@@ -1150,6 +1158,7 @@ public partial class MainWindow : Window
     {
         if (_isClosing) return "приложение закрывается";
         if (_isBusy) return "дождись завершения текущей операции";
+        if (_recordingService.IsRecoveringReplay) return "буфер восстанавливается";
         if (!_recordingService.IsReplayBuffering) return "replay выключен — сначала включи буфер";
         if (IsEditingHotkey()) return "закончи редактирование клавиатурного хоткея";
         if (!_settings.ControllerHotkeysOnlyWhileGameActive) return null;
