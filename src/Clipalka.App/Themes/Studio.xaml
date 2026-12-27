@@ -87,10 +87,59 @@
             <Setter Property="FontWeight" Value="SemiBold" /><Setter Property="FontSize" Value="14" />
         </Style>
 
+        <!-- Skew the paint layer only. Text, hit targets and focus stay on the pixel grid. -->
+        <SkewTransform x:Key="TurboSlope" AngleX="-16"/>
+        <LinearGradientBrush x:Key="TurboBrush" StartPoint="0,0" EndPoint="1,0.28">
+            <GradientStop Color="#DDCDFF" Offset="0"/>
+            <GradientStop Color="#C19FFF" Offset=".62"/>
+            <GradientStop Color="#9969F4" Offset="1"/>
+        </LinearGradientBrush>
+        <Style x:Key="TurboType" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontWeight" Value="Black"/>
+            <Setter Property="FontStyle" Value="Italic"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+        </Style>
+        <Style x:Key="TurboSurface" TargetType="Border">
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+            <Setter Property="RenderTransform" Value="{StaticResource TurboSlope}"/>
+        </Style>
+        <Style x:Key="TurboStripes" TargetType="Border" BasedOn="{StaticResource TurboSurface}">
+            <Setter Property="Background" Value="#1B1529"/>
+            <Setter Property="BorderBrush" Value="#C6A9FF"/>
+            <Setter Property="BorderThickness" Value="3,0,0,0"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <ControlTemplate x:Key="TurboTemplate" TargetType="Button">
+            <Grid Background="Transparent">
+                <Grid RenderTransform="{StaticResource TurboSlope}" RenderTransformOrigin=".5,.5">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"/>
+                    <Border x:Name="Hover" Background="White" Opacity="0"/>
+                </Grid>
+                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".10"/></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".20"/></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#EEE4FF"/><Setter TargetName="Surface" Property="BorderThickness" Value="2"/></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-            <Setter Property="BorderBrush" Value="#A574F3" />
+            <Setter Property="Template" Value="{StaticResource TurboTemplate}"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" Style="{StaticResource TurboType}" Foreground="#1B1529"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Foreground" Value="#1B1529"/>
+            <Setter Property="Background" Value="{StaticResource TurboBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Margin" Value="7,0"/>
+            <Setter Property="FontStyle" Value="Italic"/>
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="MinHeight" Value="64" />
@@ -123,7 +172,7 @@
             <Setter Property="Background" Value="{StaticResource PanelBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="3" />
             <Setter Property="Padding" Value="22" />
         </Style>
 
@@ -289,9 +338,8 @@
             <Setter Property="Margin" Value="0,0,8,0"/>
             <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
         </Style>
-        <Style x:Key="PageHeading" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource DisplayFace}"/>
-            <Setter Property="FontSize" Value="28"/><Setter Property="FontWeight" Value="SemiBold"/>
+        <Style x:Key="PageHeading" TargetType="TextBlock" BasedOn="{StaticResource TurboType}">
+            <Setter Property="FontSize" Value="32"/><Setter Property="VerticalAlignment" Value="Top"/>
             <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
         </Style>
         <Style x:Key="SectionHeading" TargetType="TextBlock">
@@ -334,38 +382,10 @@
     <SolidColorBrush x:Key="SelectedSurfaceBrush" Color="#28232F"/>
     <StreamGeometry x:Key="SaveClipIcon">M12,3 L12,15 M6,9 L12,15 L18,9 M4,15 L4,21 L20,21 L20,15</StreamGeometry>
     <StreamGeometry x:Key="ChevronRightIcon">M8,4 L16,12 L8,20</StreamGeometry>
-    <ControlTemplate x:Key="StudioPillTemplate" TargetType="Button">
-        <controls:RoundedClipBorder x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
-            <Grid>
-                <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="4"/>
-                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-            </Grid>
-        </controls:RoundedClipBorder>
-        <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.07"/></Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.13"/></Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.4"/></Trigger>
-        </ControlTemplate.Triggers>
-    </ControlTemplate>
-    <ControlTemplate x:Key="StudioActionTemplate" TargetType="Button">
-        <controls:RoundedClipBorder x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
-            <Grid>
-                <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="4"/>
-                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-            </Grid>
-        </controls:RoundedClipBorder>
-        <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.07"/></Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.13"/></Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.4"/></Trigger>
-        </ControlTemplate.Triggers>
-    </ControlTemplate>
     <ControlTemplate x:Key="StudioQuickTemplate" TargetType="Button">
-        <controls:RoundedClipBorder x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+        <controls:RoundedClipBorder x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="3">
             <Grid>
-                <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="8"/>
+                <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="3"/>
                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             </Grid>
         </controls:RoundedClipBorder>
@@ -376,21 +396,21 @@
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.4"/></Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
-    <ControlTemplate x:Key="RailTabTemplate" TargetType="Button">
-        <Border x:Name="TabSurface" Background="Transparent" CornerRadius="8">
-            <Grid><Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="8"/>
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Grid>
-        </Border>
-        <ControlTemplate.Triggers>
-            <Trigger Property="Tag" Value="Selected"><Setter TargetName="TabSurface" Property="Background" Value="#382D4B"/><Setter Property="Foreground" Value="#D5BDFF"/></Trigger>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".09"/></Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabSurface" Property="BorderBrush" Value="#C8ADFF"/><Setter TargetName="TabSurface" Property="BorderThickness" Value="1"/></Trigger>
-        </ControlTemplate.Triggers>
-    </ControlTemplate>
     <Style x:Key="StudioTab" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Template" Value="{StaticResource RailTabTemplate}"/><Setter Property="Foreground" Value="#C1BBCB"/>
-        <Setter Property="Height" Value="66"/><Setter Property="Margin" Value="8,3"/>
+        <Setter Property="Template" Value="{StaticResource TurboTemplate}"/>
+        <Setter Property="Foreground" Value="#C8C2D6"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="MinHeight" Value="38"/>
+        <Setter Property="Padding" Value="25,0"/>
+        <Setter Property="Margin" Value="3,0"/>
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Selected">
+                <Setter Property="Background" Value="{StaticResource TurboBrush}"/>
+                <Setter Property="Foreground" Value="#1A122C"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
     <Style x:Key="SignalShortcut" TargetType="Border">
         <Setter Property="BorderBrush" Value="#797981"/><Setter Property="BorderThickness" Value="1"/>
@@ -402,14 +422,14 @@
         <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
     </Style>
     <Style x:Key="StudioActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Template" Value="{StaticResource StudioActionTemplate}"/>
+        <Setter Property="Template" Value="{StaticResource TurboTemplate}"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
         <Setter Property="Background" Value="{StaticResource StudioSurfaceBrush}"/><Setter Property="BorderBrush" Value="#484056"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="18,10"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="24,9"/>
         <Setter Property="MinHeight" Value="60"/>
     </Style>
     <Style x:Key="StudioReplayButton" TargetType="Button" BasedOn="{StaticResource StudioActionButton}">
-        <Setter Property="Background" Value="{StaticResource ReplayAccentBrush}"/><Setter Property="BorderBrush" Value="#A574F3"/>
+        <Setter Property="Background" Value="{StaticResource TurboBrush}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/>
     </Style>
     <Style x:Key="StudioQuickButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Template" Value="{StaticResource StudioQuickTemplate}"/>
@@ -418,8 +438,9 @@
         <Setter Property="MinHeight" Value="44"/>
     </Style>
     <Style x:Key="SettingsTab" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Template" Value="{StaticResource TurboTemplate}"/>
         <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/><Setter Property="FontSize" Value="15"/>
-        <Style.Triggers><Trigger Property="Tag" Value="Selected"><Setter Property="Background" Value="{StaticResource PanelHoverBrush}"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/></Trigger></Style.Triggers>
+        <Style.Triggers><Trigger Property="Tag" Value="Selected"><Setter Property="Background" Value="#382A51"/><Setter Property="Foreground" Value="#E3D4FF"/><Setter Property="BorderBrush" Value="#825DBB"/></Trigger></Style.Triggers>
     </Style>
 </ResourceDictionary>

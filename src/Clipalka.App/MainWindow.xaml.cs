@@ -25,12 +25,13 @@ public partial class MainWindow : Window
     public void RenderUiSamples(string directory)
     {
         Directory.CreateDirectory(directory);
-        GreetingText.Text = "Монтажный стол";
+        GreetingText.Text = "ЦЕНТР ЗАХВАТА";
         _settings.FramesPerSecond = 120;
         _settings.RecordHotkey = "Shift+R";
         _settings.ReplayHotkey = "Shift+Z";
         DisplayComboBox.ItemsSource = new[] { new DeviceOption("test", "AF24H1") };
-        OutputDeviceComboBox.ItemsSource = new[] { new DeviceOption("test", "SteelSeries Sonar — Gaming") };
+        _settings.CaptureSonarChat = true;
+        OutputDeviceComboBox.ItemsSource = new[] { new DeviceOption("test", "SteelSeries Sonar — Gaming"), new DeviceOption("chat", "SteelSeries Sonar — Chat") };
         InputDeviceComboBox.ItemsSource = new[] { new DeviceOption("test", "SteelSeries Sonar — Microphone") };
         PopulateForm();
         RecordHotkeyHint.Text = _settings.RecordHotkey.Replace("+", " + ");
@@ -44,13 +45,13 @@ public partial class MainWindow : Window
         ReplayStatusDot.Fill = (Brush)FindResource("SuccessBrush");
         ToggleReplayButton.Content = "Остановить replay";
         CaptureQualityText.Text = "120 FPS";
-        AudioSummaryText.Text = "Аудио: Sonar";
+        AudioSummaryText.Text = "Аудио: Sonar Gaming + Chat";
         MicrophoneHotkeyHint.Text = "Shift + X";
         var thumbnail = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/studio-demo.png"));
         CapturePreviewBrush.ImageSource = thumbnail;
         PreviewEmptyPanel.Visibility = Visibility.Collapsed;
         PreviewCaptionText.Text = "Rocket League";
-        LatestClipMetadataText.Text = "Сегодня, 21:47 · 00:30";
+        LatestClipMetadataText.Text = "Сегодня, 21:47";
         var titles = new[] { "Решающий гол", "Эффектное спасение", "Удачный пас" };
         _galleryClips = Enumerable.Range(0, 9).Select(i =>
             new RecentClipItem("", titles[i % 3], "Сегодня, " + new TimeOnly(21, 47).AddMinutes(-i * 7).ToString("HH:mm"), "0:30", thumbnail)).ToList();
@@ -86,13 +87,13 @@ public partial class MainWindow : Window
             ErrorBanner.Visibility = Visibility.Collapsed;
             RecordStartGlyph.Visibility = Visibility.Visible;
             RecordStopGlyph.Visibility = Visibility.Collapsed;
-            RecordButtonTitle.Text = "Начать запись";
+            RecordButtonTitle.Text = "НАЧАТЬ ЗАПИСЬ";
             RecordHotkeyHint.Text = "Shift + R";
             RecordHotkeyHint.FontSize = 13;
-            GreetingText.Text = "Монтажный стол";
+            GreetingText.Text = "ЦЕНТР ЗАХВАТА";
             RecordButton.BorderBrush = (Brush)FindResource("BorderBrush");
             RecordButton.Background = (Brush)FindResource("StudioSurfaceBrush");
-            MicrophoneButtonTitle.Text = "Микрофон";
+            MicrophoneButtonTitle.Text = "МИКРОФОН";
             MicrophoneIcon.Stroke = (Brush)FindResource("SuccessBrush");
             MicrophoneLevelMeter.Level = .09;
             MicrophoneLevelMeter.IsMuted = false;
@@ -103,7 +104,7 @@ public partial class MainWindow : Window
             CapturePreviewBrush.ImageSource = thumbnail;
             PreviewEmptyPanel.Visibility = Visibility.Collapsed;
             PreviewCaptionText.Text = "Rocket League";
-            LatestClipMetadataText.Text = "Сегодня, 21:47 · 00:30";
+            LatestClipMetadataText.Text = "Сегодня, 21:47";
             LatestClipDurationText.Text = "00:30";
             OpenLatestClipButton.IsEnabled = true;
             RecentClipsItemsControl.ItemsSource = _galleryClips.Take(3).ToList();
@@ -125,10 +126,10 @@ public partial class MainWindow : Window
             {
                 RecordStartGlyph.Visibility = Visibility.Collapsed;
                 RecordStopGlyph.Visibility = Visibility.Visible;
-                RecordButtonTitle.Text = "Остановить";
+                RecordButtonTitle.Text = "ОСТАНОВИТЬ";
                 RecordHotkeyHint.Text = "02:14";
                 RecordHotkeyHint.FontSize = 20;
-                GreetingText.Text = "Запись идёт.";
+                GreetingText.Text = "ИДЁТ ЗАПИСЬ";
                 RecordButton.BorderBrush = (Brush)FindResource("DangerBrush");
                 RecordButton.Background = (Brush)FindResource("DangerSurfaceBrush");
                 ReplayStatusText.Text = "Запись · Rocket League";
@@ -136,7 +137,7 @@ public partial class MainWindow : Window
             }
             if (page == "muted")
             {
-                MicrophoneButtonTitle.Text = "Выключен";
+                MicrophoneButtonTitle.Text = "ВЫКЛЮЧЕН";
                 MicrophoneIcon.Stroke = (Brush)FindResource("MutedBrush");
                 MicrophoneLevelMeter.Level = 0;
                 MicrophoneLevelMeter.IsMuted = true;
@@ -206,7 +207,7 @@ public partial class MainWindow : Window
         }
         foreach (var (name, kind, title, message) in new[]
         {
-            ("toast-replay", CaptureNotificationKind.Replay, "Replay сохранён", "Rocket League · последние 30 секунд"),
+            ("toast-ready", CaptureNotificationKind.Replay, "Replay готов", "Буфер включён · последние 30 секунд"),
             ("toast-recording", CaptureNotificationKind.Recording, "Запись началась", "Rocket League · нажми хоткей, чтобы остановить"),
             ("toast-success", CaptureNotificationKind.Success, "Запись сохранена", "Твой момент уже в папке с клипами"),
             ("toast-error", CaptureNotificationKind.Error, "Не удалось сохранить клип", "Проверь свободное место в папке записей")
@@ -216,6 +217,15 @@ public partial class MainWindow : Window
             RenderDetachedWindow(toast, name, directory);
             toast.Close();
         }
+        foreach (var saved in new[] { false, true })
+        {
+            var replay = new CaptureNotificationWindow("00:30", saved);
+            RenderDetachedWindow(replay, saved ? "toast-replay" : "toast-saving", directory);
+            replay.Close();
+        }
+        var hintWindow = CaptureNotificationWindow.CreateBackgroundHint();
+        RenderDetachedWindow(hintWindow, "toast-background", directory);
+        hintWindow.Close();
         var indicator = new RecordingIndicatorWindow();
         RenderDetachedWindow(indicator, "recording-indicator", directory);
         indicator.Close();
@@ -256,7 +266,7 @@ public partial class MainWindow : Window
                 button.ApplyTemplate();
                 var hover = (Border)button.Template.FindName("Hover", button);
                 if (hover.ActualWidth < button.ActualWidth - 4 || hover.ActualHeight < button.ActualHeight - 4)
-                    throw new InvalidOperationException("Hover must fill the rounded button rather than its padded content rectangle.");
+                    throw new InvalidOperationException("Hover must fill the button rather than its padded content rectangle.");
             }
             ShowPage(AudioPage, ClipsNavButton);
             host.UpdateLayout();
@@ -274,7 +284,7 @@ public partial class MainWindow : Window
             SaveVisual(popupVisual, "device-popup", directory);
             ControllerComboBox.IsDropDownOpen = false;
             File.WriteAllText(Path.Combine(directory, "interaction-verification.txt"),
-                "PASS: Tab reaches recording from replay; navigation and action hover layers fill their rounded controls; selected controller is exposed by real ComboBoxItem; native popup rendered.");
+                "PASS: Tab reaches recording from replay; navigation and action hover layers fill their controls; selected controller is exposed by real ComboBoxItem; native popup rendered.");
         }
         finally
         {
@@ -299,8 +309,8 @@ public partial class MainWindow : Window
         var visual = (FrameworkElement)window.Content;
         window.Content = null;
         var size = new Size(window.Width, window.Height);
-        visual.Width = size.Width;
-        visual.Height = size.Height;
+        visual.Width = size.Width - visual.Margin.Left - visual.Margin.Right;
+        visual.Height = size.Height - visual.Margin.Top - visual.Margin.Bottom;
         visual.Measure(size);
         visual.Arrange(new Rect(size));
         visual.UpdateLayout();
@@ -345,15 +355,16 @@ public partial class MainWindow : Window
         InitializeComponent();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 24);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 24);
-        GreetingText.Text = "Монтажный стол";
+        GreetingText.Text = "ЦЕНТР ЗАХВАТА";
         ShowPage(DashboardPage, DashboardNavButton);
         foreach (var field in new[] { OutputPathTextBox, RecordHotkeyTextBox, ReplayHotkeyTextBox, MicrophoneHotkeyTextBox, GalleryHotkeyTextBox })
             field.TextChanged += SettingsFieldChanged;
         foreach (var field in new[] { DisplayComboBox, FpsComboBox, OutputDeviceComboBox, InputDeviceComboBox })
             field.SelectionChanged += SettingsFieldChanged;
         OutputVolumeSlider.ValueChanged += SettingsFieldChanged;
+        ChatVolumeSlider.ValueChanged += SettingsFieldChanged;
         MicrophoneVolumeSlider.ValueChanged += SettingsFieldChanged;
-        foreach (var field in new[] { AutoGameCheckBox, StartReplayCheckBox, StartWithWindowsCheckBox, GameOnlyHotkeysCheckBox, ControllerGameOnlyCheckBox })
+        foreach (var field in new[] { AutoGameCheckBox, StartReplayCheckBox, StartWithWindowsCheckBox, GameOnlyHotkeysCheckBox, ControllerGameOnlyCheckBox, SonarChatCheckBox })
             field.Click += SettingsFieldChanged;
         _recordingService = new RecordingService(new ReplayClipExporter(), _captureTargets);
         _trayNotifications = new TrayNotificationService();
@@ -411,7 +422,12 @@ public partial class MainWindow : Window
 
             if (_settings.StartReplayBufferWithApp)
             {
-                await _recordingService.StartReplayBufferAsync(_settings);
+                try { await _recordingService.StartReplayBufferAsync(_settings); }
+                catch (Exception error)
+                {
+                    SetStatus($"Повторяю запуск replay: {error.Message}");
+                    return;
+                }
                 _captureNotifications.Show(
                     CaptureNotificationKind.Replay,
                     "Replay готов",
@@ -469,21 +485,35 @@ public partial class MainWindow : Window
         await RunUiActionAsync(async () =>
         {
             ReplayButton.IsEnabled = false;
-            SetStatus("Сохраняю последние 30 секунд…");
-            _captureNotifications.Show(
-                CaptureNotificationKind.Replay,
-                "Сохраняем момент…",
-                $"Подготавливаем последние {_settings.ReplaySeconds} секунд");
+            SetStatus($"Сохраняю последние {_settings.ReplaySeconds} с…");
+            _captureNotifications.ShowReplay(ReplayDurationText.Text, saved: false);
             var outputPath = await _recordingService.SaveReplayAsync(_settings);
-            _captureNotifications.Show(
-                CaptureNotificationKind.Success,
-                "Replay сохранён",
-                string.IsNullOrWhiteSpace(outputPath)
-                    ? "Последние 30 секунд сохранены."
-                    : Path.GetFileName(outputPath));
+            _captureNotifications.ShowReplay(await ReadClipDurationAsync(outputPath), saved: true);
+            SetStatus($"Клип сохранён · {Path.GetFileName(outputPath)}");
             await LoadRecentClipsAsync();
             UpdateUi();
         });
+    }
+
+    private static string Timecode(TimeSpan duration) =>
+        $"{(int)duration.TotalMinutes:00}:{duration.Seconds:00}";
+
+    private static async Task<string> ReadClipDurationAsync(string path)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path).AsTask(timeout.Token);
+            var video = await file.Properties.GetVideoPropertiesAsync().AsTask(timeout.Token);
+            if (video.Duration > TimeSpan.Zero)
+                return Timecode(TimeSpan.FromSeconds(Math.Round(video.Duration.TotalSeconds)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException
+            or ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            // The MP4 has already been saved even if the shell cannot read its metadata.
+        }
+        return "MP4";
     }
 
     private void MicrophoneButton_Click(object sender, RoutedEventArgs e)
@@ -502,7 +532,7 @@ public partial class MainWindow : Window
 
     private async void ToggleReplayButton_Click(object sender, RoutedEventArgs e) => await RunUiActionAsync(async () =>
     {
-        if (_recordingService.IsReplayBuffering) await _recordingService.StopReplayBufferAsync();
+        if (_recordingService.ReplayRequested || _recordingService.IsDiagnosing) await _recordingService.StopReplayBufferAsync();
         else await _recordingService.StartReplayBufferAsync(_settings);
     });
 
@@ -546,7 +576,7 @@ public partial class MainWindow : Window
                 }
                 else await _recordingService.UpdateAudioLevelsAsync(_settings);
             }
-            else if (_settings.StartReplayBufferWithApp)
+            else if (_recordingService.ReplayRequested || (!previous.StartReplayBufferWithApp && _settings.StartReplayBufferWithApp))
             {
                 await _recordingService.StartReplayBufferAsync(_settings);
             }
@@ -757,7 +787,8 @@ public partial class MainWindow : Window
     private async void ReplayTargetTimer_Tick(object? sender, EventArgs e)
     {
         UpdateUi();
-        if (_isBusy || _isRefreshingReplayTarget || _isClosing || !_recordingService.IsReplayBuffering)
+        if (_isBusy || _isRefreshingReplayTarget || _isClosing ||
+            (!_recordingService.ReplayRequested && !_recordingService.IsDiagnosing))
         {
             return;
         }
@@ -788,13 +819,13 @@ public partial class MainWindow : Window
         ShellRoot.LayoutTransform = Transform.Identity;
         var compact = size.Width < 1400;
         MicrophoneLevelMeter.Width = size.Width < 1120 ? 40 : 68;
-        GreetingText.FontSize = compact ? 36 : 44;
+        GreetingText.FontSize = compact ? 30 : 38;
         GreetingText.LineHeight = double.NaN;
-        DashboardHeadingGrid.Height = compact ? 52 : 68;
-        CaptureDesk.Height = Math.Clamp(size.Height - 380, 300, 520);
-        ReplayButtonTitle.FontSize = compact ? 16 : 20;
+        DashboardHeadingGrid.Height = size.Height < 700 ? 40 : compact ? 50 : 64;
+        CaptureDesk.Height = Math.Clamp(size.Height - DashboardHeadingGrid.Height - 304, 232, 575);
+        ReplayButtonTitle.FontSize = size.Width < 1050 ? 15 : compact ? 17 : 20;
         RecordButtonTitle.FontSize = MicrophoneButtonTitle.FontSize = compact ? 15 : 18;
-        System.Windows.Shell.WindowChrome.GetWindowChrome(this).CaptionHeight = 48;
+        System.Windows.Shell.WindowChrome.GetWindowChrome(this).CaptionHeight = 64;
         return 1;
     }
 
@@ -815,10 +846,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _backgroundHintShown = true;
-        _trayNotifications.ShowInfo(
-            "CLIPALKA работает в фоне",
-            "Откройте приложение двойным кликом по значку в трее.");
+        _backgroundHintShown = _captureNotifications.TryShowBackgroundHint();
     }
 
     private void RequestExit()
@@ -855,14 +883,29 @@ public partial class MainWindow : Window
         SelectDevice(OutputDeviceComboBox, _settings.OutputAudioDeviceId);
         SelectDevice(InputDeviceComboBox, _settings.InputAudioDeviceId);
         OutputVolumeSlider.Value = _settings.OutputVolumePercent;
+        SonarChatCheckBox.IsChecked = _settings.CaptureSonarChat;
+        ChatVolumeSlider.Value = _settings.ChatVolumePercent;
+        UpdateChatControls();
         MicrophoneVolumeSlider.Value = _settings.MicrophoneVolumePercent;
         _formReady = true;
         _settingsDirty = false;
     }
 
+    private void UpdateChatControls()
+    {
+        var primary = OutputDeviceComboBox.SelectedItem as DeviceOption;
+        var chat = CaptureSettingsPolicy.AdditionalChatOutput(OutputDeviceComboBox.Items.Cast<DeviceOption>(), primary?.Id);
+        ChatVolumeSlider.IsEnabled = chat is not null && SonarChatCheckBox.IsChecked == true;
+        ChatHint.Text = primary?.IsSonarChat == true
+            ? "Sonar Chat уже выбран для системного звука. Громкость регулируется выше."
+            : chat is null ? "Sonar Chat недоступен. Запись продолжится без отдельного канала чата."
+            : "Выбери Sonar Chat для вывода в Discord. В клип попадёт весь звук этого канала.";
+    }
+
     private void SettingsFieldChanged(object sender, RoutedEventArgs e)
     {
         if (!_formReady) return;
+        if (sender == OutputDeviceComboBox || sender == SonarChatCheckBox) UpdateChatControls();
         _settingsDirty = true;
         SaveAllSettingsButton.Content = "Сохранить изменения";
         SaveAllSettingsButton.BorderBrush = (Brush)FindResource("AccentHoverBrush");
@@ -885,6 +928,8 @@ public partial class MainWindow : Window
         _settings.OutputAudioDeviceId = (OutputDeviceComboBox.SelectedItem as DeviceOption)?.Id;
         _settings.InputAudioDeviceId = (InputDeviceComboBox.SelectedItem as DeviceOption)?.Id;
         _settings.OutputVolumePercent = (int)Math.Round(OutputVolumeSlider.Value);
+        _settings.CaptureSonarChat = SonarChatCheckBox.IsChecked == true;
+        _settings.ChatVolumePercent = (int)Math.Round(ChatVolumeSlider.Value);
         _settings.MicrophoneVolumePercent = (int)Math.Round(MicrophoneVolumeSlider.Value);
         _settings.RecordHotkey = RecordHotkeyTextBox.Text.Trim();
         _settings.ReplayHotkey = ReplayHotkeyTextBox.Text.Trim();
@@ -943,33 +988,38 @@ public partial class MainWindow : Window
         SaveAllSettingsButton.Content = _settingsDirty ? "Сохранить изменения" : "Сохранить настройки";
         SaveAllSettingsButton.BorderBrush = (Brush)FindResource(_settingsDirty ? "AccentHoverBrush" : "BorderBrush");
         var recording = _recordingService.IsRecording;
+        var recovering = _recordingService.IsRecoveringReplay;
         _trayNotifications.UpdateState(recording, _recordingService.IsReplayBuffering, _isBusy || _recordingService.IsDiagnosing,
-            _settings.RecordHotkey, _settings.ReplayHotkey);
+            _settings.RecordHotkey, _settings.ReplayHotkey, recovering);
         RecordButton.IsEnabled = !_isBusy && !_recordingService.IsDiagnosing;
         SaveAllSettingsButton.IsEnabled = !_isBusy && !recording && !_recordingService.IsDiagnosing && _controllerHotkeys?.IsLearning != true;
         LearnControllerButton.Content = _controllerHotkeys?.IsLearning == true ? "Отменить назначение" : "Назначить сочетание";
         ControllerComboBox.IsEnabled = _controllerHotkeys?.IsLearning != true;
         ToggleReplayButton.IsEnabled = !_isBusy;
-        ToggleReplayButton.Content = _recordingService.IsReplayBuffering ? "Остановить replay" : "Включить replay";
+        ToggleReplayButton.Content = _recordingService.ReplayRequested || _recordingService.IsDiagnosing ? "Остановить replay" : "Включить replay";
+        ReplayDurationText.Text = Timecode(TimeSpan.FromSeconds(_settings.ReplaySeconds));
         CaptureQualityText.Text = $"{_settings.FramesPerSecond} FPS";
         SourceIdentityIcon.Data = (Geometry)FindResource(_recordingService.IsReplayCapturingApplication ? "GameIcon" : "MonitorGlyph");
         RecordStartGlyph.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
         RecordStopGlyph.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsButton.Content = _recordingService.IsDiagnosing ? "Остановить проверку" : "Начать проверку (90 секунд)";
         DisplayComboBox.IsEnabled = FpsComboBox.IsEnabled = OutputDeviceComboBox.IsEnabled = InputDeviceComboBox.IsEnabled = !_recordingService.IsDiagnosing;
-        RecordButtonTitle.Text = recording ? "Остановить" : "Начать запись";
-        GreetingText.Text = recording ? "Запись идёт." : "Монтажный стол";
+        SonarChatCheckBox.IsEnabled = !_recordingService.IsDiagnosing;
+        RecordButtonTitle.Text = recording ? "ОСТАНОВИТЬ" : "НАЧАТЬ ЗАПИСЬ";
+        GreetingText.Text = recording ? "ИДЁТ ЗАПИСЬ" : "ЦЕНТР ЗАХВАТА";
         RecordButton.BorderBrush = (Brush)FindResource(recording ? "DangerBrush" : "BorderBrush");
         RecordButton.Background = (Brush)FindResource(recording ? "DangerSurfaceBrush" : "StudioSurfaceBrush");
-        MicrophoneButtonTitle.Text = _recordingService.IsMicrophoneMuted ? "Выключен" : "Микрофон";
+        MicrophoneButtonTitle.Text = _recordingService.IsMicrophoneMuted ? "ВЫКЛЮЧЕН" : "МИКРОФОН";
         MicrophoneButton.ToolTip = _recordingService.IsMicrophoneMuted ? "Включить микрофон" : "Выключить микрофон";
         MicrophoneIcon.Stroke = (Brush)FindResource(_recordingService.IsMicrophoneMuted ? "MutedBrush" : "SuccessBrush");
         MicrophoneLevelMeter.IsMuted = _recordingService.IsMicrophoneMuted;
         if (_recordingService.IsMicrophoneMuted) MicrophoneLevelMeter.Level = 0;
         System.Windows.Automation.AutomationProperties.SetItemStatus(MicrophoneButton, _recordingService.IsMicrophoneMuted ? "Микрофон выключен" : "Микрофон включён");
         System.Windows.Automation.AutomationProperties.SetName(RecordButton, recording ? "Остановить и сохранить запись" : "Начать запись");
-        AudioSummaryText.Text = OutputDeviceComboBox.SelectedItem is DeviceOption output ? "Аудио: " + output.DisplayName : "Аудио: системное устройство";
-        ReplayStatusText.Text = _recordingService.IsReplayBuffering ? "Replay активен" : "Replay выключен";
+        var output = OutputDeviceComboBox.Items.Cast<DeviceOption>().FirstOrDefault(d => d.Id == _settings.OutputAudioDeviceId);
+        AudioSummaryText.Text = "Аудио: " + (output?.DisplayName ?? "системное устройство") +
+            (_recordingService.HasChatSource ? " + Chat" : "");
+        ReplayStatusText.Text = recovering ? "Восстанавливаю replay" : _recordingService.IsReplayBuffering ? "Replay активен" : "Replay выключен";
         if (recording) ReplayStatusText.Text = "Идёт запись";
         if (_recordingService.IsDiagnosing) ReplayStatusText.Text = "● Диагностика включена";
         ReplayStatusDot.Fill = (Brush)FindResource(recording ? "DangerBrush" : _recordingService.IsReplayBuffering ? "SuccessBrush" : "SubtleBrush");
@@ -977,9 +1027,10 @@ public partial class MainWindow : Window
             : !_recordingService.IsReplayBuffering
             ? "Источник не выбран"
             : _recordingService.ReplayCaptureName ?? "Источник определяется";
-        CaptureStateText.Text = _recordingService.IsReplayBuffering ? "Буфер активен" : "Буфер выключен";
+        CaptureStateText.Text = recovering ? "Восстановление" : _recordingService.IsReplayBuffering ? "Буфер активен" : "Буфер выключен";
         CaptureStateText.Foreground = CaptureStateDot.Fill = (Brush)FindResource(_recordingService.IsReplayBuffering ? "SuccessBrush" : "SubtleBrush");
         CaptureDescriptionText.Text = recording ? "Нажми квадрат, чтобы остановить и сохранить" : !_recordingService.IsReplayBuffering ? "Replay-буфер выключен" : _recordingService.IsReplayCapturingApplication ? "Игра запущена и отслеживается" : "Записывается выбранный монитор";
+        if (recovering && !recording) CaptureDescriptionText.Text = "Повторяю подключение к источнику";
         ReplayButton.IsEnabled = _recordingService.IsReplayBuffering && !_isBusy;
         RecordHotkeyHint.Text = recording
             ? _recordingService.RecordingElapsed.ToString(_recordingService.RecordingElapsed.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss")
@@ -1150,6 +1201,7 @@ public partial class MainWindow : Window
     {
         if (_isClosing) return "приложение закрывается";
         if (_isBusy) return "дождись завершения текущей операции";
+        if (_recordingService.IsRecoveringReplay) return "буфер восстанавливается";
         if (!_recordingService.IsReplayBuffering) return "replay выключен — сначала включи буфер";
         if (IsEditingHotkey()) return "закончи редактирование клавиатурного хоткея";
         if (!_settings.ControllerHotkeysOnlyWhileGameActive) return null;

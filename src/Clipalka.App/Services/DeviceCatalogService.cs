@@ -1,4 +1,4 @@
-using Clipalka.App.Models;
+using Clipalka.Core.Models;
 using ScreenRecorderLib;
 
 namespace Clipalka.App.Services;

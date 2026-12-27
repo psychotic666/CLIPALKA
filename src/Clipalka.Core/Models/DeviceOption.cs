@@ -1,7 +1,10 @@
-namespace Clipalka.App.Models;
+namespace Clipalka.Core.Models;
 
 public sealed record DeviceOption(string Id, string Name, bool IsDefault = false)
 {
+    public bool IsSonarChat => Name.StartsWith("SteelSeries Sonar", StringComparison.OrdinalIgnoreCase)
+        && DisplayName.Equals("Sonar Chat", StringComparison.OrdinalIgnoreCase);
+
     public string DisplayName
     {
         get

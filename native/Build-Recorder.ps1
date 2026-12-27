@@ -27,6 +27,9 @@ if ($LASTEXITCODE -ne 0 -or $actual -ne $revision) { throw "Unexpected ScreenRec
 $patch = Join-Path $PSScriptRoot 'ScreenRecorderLib-pcm-alignment.patch'
 Invoke-Checked git @('-C', $source, 'apply', '--check', $patch)
 Invoke-Checked git @('-C', $source, 'apply', $patch)
+$framePatch = Join-Path $PSScriptRoot 'ScreenRecorderLib-frame-lifetime.patch'
+Invoke-Checked git @('-C', $source, 'apply', '--check', $framePatch)
+Invoke-Checked git @('-C', $source, 'apply', $framePatch)
 Copy-Item (Join-Path $PSScriptRoot 'PcmBlockAligner.h') (Join-Path $source 'ScreenRecorderLibNative/PcmBlockAligner.h')
 
 $assemblyInfo = Join-Path $source 'ScreenRecorderLib/AssemblyInfo.cpp'
@@ -52,6 +55,7 @@ Copy-Item (Join-Path $PSScriptRoot 'LICENSE-ScreenRecorderLib.txt') $output -For
 @{
     upstream = $revision
     patchSha256 = (Get-FileHash $patch -Algorithm SHA256).Hash
+    frameLifetimePatchSha256 = (Get-FileHash $framePatch -Algorithm SHA256).Hash
     headerSha256 = (Get-FileHash (Join-Path $PSScriptRoot 'PcmBlockAligner.h') -Algorithm SHA256).Hash
     dllSha256 = (Get-FileHash $dll -Algorithm SHA256).Hash
     marker = 'CLIPALKA PCM FIFO 1'

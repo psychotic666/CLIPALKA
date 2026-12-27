@@ -12,14 +12,15 @@ internal sealed class RecorderDiagnosticProbe : IDisposable
     private readonly string _session;
     private readonly string? _microphoneId;
     private readonly string? _outputId;
+    private readonly string? _chatId;
     private long _previousFrameTicks;
     private long _audioPacket;
 
     public RecorderDiagnosticProbe(Recorder recorder, CaptureDiagnosticWriter writer, string session,
-        string? microphoneId, string? outputId)
+        string? microphoneId, string? outputId, string? chatId)
     {
         _recorder = recorder; _writer = writer; _session = session;
-        _microphoneId = microphoneId; _outputId = outputId;
+        _microphoneId = microphoneId; _outputId = outputId; _chatId = chatId;
         recorder.OnFrameRecorded += Frame;
         recorder.OnAudioPacketRecorded += Audio;
         recorder.OnStatusChanged += Status;
@@ -36,6 +37,11 @@ internal sealed class RecorderDiagnosticProbe : IDisposable
             callbackGapMs = previous == 0 ? 0 : Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds });
     }
 
+    private string? SourceRole(string? id) => id is null ? null :
+        id == _microphoneId ? "microphone-premix" :
+        id == _outputId ? "system-premix" :
+        id == _chatId ? "chat-premix" : null;
+
     private void Audio(object? sender, AudioDataRecordedEventArgs e)
     {
         var data = e.AudioData;
@@ -43,14 +49,14 @@ internal sealed class RecorderDiagnosticProbe : IDisposable
         var packet = Interlocked.Increment(ref _audioPacket);
         var sources = data.Sources.Select(source => new
         {
-            role = source.Id == _microphoneId ? "microphone-premix" : source.Id == _outputId ? "system-premix" : "unknown",
+            role = SourceRole(source.Id) ?? "unknown",
             id = source.Id, gain = source.Gain, bytes = source.Data?.Length ?? 0
         }).ToArray();
         _writer.Log("audio-packet", new { session = _session, packet, mixGain = data.Gain, mixBytes = data.Data?.Length ?? 0, sources });
         if (data.Data is { Length: > 0 }) _writer.Audio(_session + "-mix-pre-aac", data.Data);
         foreach (var source in data.Sources)
         {
-            var role = source.Id == _microphoneId ? "microphone-premix" : source.Id == _outputId ? "system-premix" : null;
+            var role = SourceRole(source.Id);
             if (role is not null && source.Data is { Length: > 0 }) _writer.Audio(_session + "-" + role, source.Data);
         }
     }

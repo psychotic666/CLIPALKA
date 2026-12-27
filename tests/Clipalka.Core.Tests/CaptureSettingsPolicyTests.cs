@@ -9,7 +9,7 @@ public sealed class CaptureSettingsPolicyTests
     public void VolumeAndHotkeyChanges_DoNotRestartAudioCapture()
     {
         var before = new AppSettings();
-        var after = new AppSettings { MicrophoneVolumePercent = 20, OutputVolumePercent = 50, ReplayHotkey = "Shift+Z" };
+        var after = new AppSettings { MicrophoneVolumePercent = 20, OutputVolumePercent = 50, ChatVolumePercent = 43, ReplayHotkey = "Shift+Z" };
         Assert.False(CaptureSettingsPolicy.RequiresReplayRestart(before, after));
     }
 
@@ -18,6 +18,26 @@ public sealed class CaptureSettingsPolicyTests
     {
         Assert.True(CaptureSettingsPolicy.RequiresReplayRestart(new AppSettings(), new AppSettings { InputAudioDeviceId = "new-sonar" }));
         Assert.True(CaptureSettingsPolicy.RequiresReplayRestart(new AppSettings(), new AppSettings { FramesPerSecond = 120 }));
+        Assert.True(CaptureSettingsPolicy.RequiresReplayRestart(new AppSettings(), new AppSettings { CaptureSonarChat = true }));
+    }
+
+    [Theory]
+    [InlineData("SteelSeries Sonar - Chat (SteelSeries Sonar Virtual Audio Device)")]
+    [InlineData("SteelSeries Sonar — Chat")]
+    public void ChatOutput_UsesOnlyTheSeparateSonarChannel(string name)
+    {
+        DeviceOption[] devices = [new("game", "SteelSeries Sonar - Gaming", true), new("chat", name)];
+        Assert.Equal("chat", CaptureSettingsPolicy.AdditionalChatOutput(devices, "game")?.Id);
+        Assert.Null(CaptureSettingsPolicy.AdditionalChatOutput(devices, "CHAT"));
+        Assert.Null(CaptureSettingsPolicy.AdditionalChatOutput(devices, null));
+    }
+
+    [Fact]
+    public void MissingChat_DoesNotFallBackToAnotherOutput()
+    {
+        DeviceOption[] devices = [new("game", "SteelSeries Sonar - Gaming", true),
+            new("other", "Sonar Chat"), new("mic", "SteelSeries Sonar - Microphone")];
+        Assert.Null(CaptureSettingsPolicy.AdditionalChatOutput(devices, "game"));
     }
 
     [Theory]

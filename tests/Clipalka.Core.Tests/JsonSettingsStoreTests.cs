@@ -19,6 +19,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
             OutputAudioDeviceId = "sonar-game",
             InputAudioDeviceId = "sonar-mic",
             OutputVolumePercent = 91,
+            CaptureSonarChat = true,
+            ChatVolumePercent = 61,
             MicrophoneVolumePercent = 73,
             RecordHotkey = string.Empty,
             ReplayHotkey = "Shift+Z",
@@ -40,6 +42,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(expected.OutputAudioDeviceId, actual.OutputAudioDeviceId);
         Assert.Equal(expected.InputAudioDeviceId, actual.InputAudioDeviceId);
         Assert.Equal(expected.OutputVolumePercent, actual.OutputVolumePercent);
+        Assert.True(actual.CaptureSonarChat);
+        Assert.Equal(expected.ChatVolumePercent, actual.ChatVolumePercent);
         Assert.Equal(expected.MicrophoneVolumePercent, actual.MicrophoneVolumePercent);
         Assert.Equal(expected.RecordHotkey, actual.RecordHotkey);
         Assert.Equal(expected.ReplayHotkey, actual.ReplayHotkey);
@@ -76,6 +80,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Null(settings.ReplayControllerBinding);
         Assert.Equal("Shift+Z", settings.ReplayHotkey);
         Assert.False(settings.ControllerHotkeysOnlyWhileGameActive);
+        Assert.False(settings.CaptureSonarChat);
+        Assert.Equal(82, settings.ChatVolumePercent);
         Assert.True(settings.HotkeysOnlyWhileGameActive);
     }
 

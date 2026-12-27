@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Runtime.InteropServices;
 using Clipalka.Core.Models;
 using Clipalka.Core.Services;
@@ -11,7 +12,13 @@ public sealed record CaptureTarget(
     string Name,
     bool IsApplication,
     nint WindowHandle = default,
-    bool IsKnownGame = false);
+    uint ProcessId = 0)
+{
+    public bool SameSource(CaptureTarget other) =>
+        IsApplication ? other.IsApplication && WindowHandle == other.WindowHandle && ProcessId == other.ProcessId :
+        Source is DisplayRecordingSource display && other.Source is DisplayRecordingSource next &&
+        display.DeviceName == next.DeviceName;
+}
 
 public sealed class CaptureTargetService
 {
@@ -25,22 +32,34 @@ public sealed class CaptureTargetService
         "gamenetwork", "chatgpt", "codex"
     };
 
-    public CaptureTarget Resolve(AppSettings settings, CapturePurpose purpose)
+    public CaptureTarget Resolve(AppSettings settings, CapturePurpose purpose, CaptureTarget? previous = null)
     {
-        var window = nint.Zero;
-        var name = string.Empty;
-        var hasForegroundGame = TryGetForegroundGameWindow(out window, out name, out var isKnownGame);
-        if (CaptureSelectionPolicy.ShouldCaptureForegroundWindow(
-                purpose, settings.AutoCaptureGame, hasForegroundGame))
+        if (settings.AutoCaptureGame)
         {
-            var source = new WindowRecordingSource(window)
+            var foreground = GetForegroundWindow();
+            if (previous is { IsApplication: true } && previous.WindowHandle == foreground && IsTargetAlive(previous))
+                return previous;
+            var game = FindGame(foreground);
+            if (game is not null) return game;
+            if (purpose == CapturePurpose.ReplayBuffer)
             {
-                IsBorderRequired = false,
-                IsCursorCaptureEnabled = RecordingQualityProfile.CaptureMousePointer
-            };
-            return new CaptureTarget(source, name, true, window, isKnownGame);
+                if (previous is { IsApplication: true } && IsTargetAlive(previous)) return previous;
+                // The game can already be running behind another app when replay starts.
+                EnumWindows((window, _) =>
+                {
+                    if (window != foreground) game = FindGame(window);
+                    return game is null;
+                }, 0);
+                if (game is not null) return game;
+            }
         }
 
+        if (previous is { IsApplication: false }) return previous;
+        return ResolveDisplay(settings);
+    }
+
+    public CaptureTarget ResolveDisplay(AppSettings settings)
+    {
         var display = string.IsNullOrWhiteSpace(settings.DisplayDeviceName)
             ? DisplayRecordingSource.MainMonitor
             : new DisplayRecordingSource(settings.DisplayDeviceName);
@@ -59,130 +78,50 @@ public sealed class CaptureTargetService
 
     public bool IsTargetAlive(CaptureTarget target) =>
         !target.IsApplication ||
-        (target.WindowHandle != nint.Zero && IsWindow(target.WindowHandle));
+        (IsWindowVisible(target.WindowHandle) &&
+         GetWindowThreadProcessId(target.WindowHandle, out var owner) != 0 && owner == target.ProcessId);
 
-    public CaptureTarget ResolveReplayContinuation(AppSettings settings, CaptureTarget previousTarget)
+    public bool IsLikelyGameActive() => FindGame(GetForegroundWindow()) is not null;
+
+    public bool IsForegroundGame(CaptureTarget target) =>
+        target.IsApplication && target.WindowHandle == GetForegroundWindow() && !IsIconic(target.WindowHandle);
+
+    private static CaptureTarget? FindGame(nint handle)
     {
-        if (previousTarget.IsApplication && IsTargetAlive(previousTarget))
+        if (handle == 0 || !IsWindowVisible(handle) || IsIconic(handle) ||
+            !GetWindowRect(handle, out var rect) ||
+            !CaptureSelectionPolicy.HasGameWindowSize(rect.Right - rect.Left, rect.Bottom - rect.Top) ||
+            GetWindowThreadProcessId(handle, out var processId) == 0)
+            return null;
+
+        try
         {
-            var source = new WindowRecordingSource(previousTarget.WindowHandle)
+            using var process = Process.GetProcessById((int)processId);
+            var processName = process.ProcessName;
+            if (NonCaptureProcesses.Contains(processName)) return null;
+
+            var buffer = new StringBuilder(256);
+            GetClassName(handle, buffer, buffer.Capacity);
+            var windowClass = buffer.ToString();
+            if (!CaptureSelectionPolicy.IsGameWindow(processName, windowClass, () => process.MainModule?.FileName))
+                return null;
+
+            GetWindowText(handle, buffer, buffer.Capacity);
+            var title = buffer.ToString().Trim();
+            var source = new WindowRecordingSource(handle)
             {
                 IsBorderRequired = false,
                 IsCursorCaptureEnabled = RecordingQualityProfile.CaptureMousePointer
             };
-            return new CaptureTarget(
-                source,
-                previousTarget.Name,
-                true,
-                previousTarget.WindowHandle,
-                previousTarget.IsKnownGame);
+            return new CaptureTarget(source, title.Length > 0 ? title : processName, true, handle, processId);
         }
-
-        return Resolve(settings, CapturePurpose.ReplayBuffer);
-    }
-
-    public bool IsLikelyGameActive()
-    {
-        var foreground = GetForegroundWindow();
-        return foreground != nint.Zero && IsGameCandidate(foreground, out _, out _);
-    }
-
-    public string? GetActiveApplicationName()
-    {
-        var name = GetForegroundApplicationName();
-        return string.Equals(name, "CLIPALKA", StringComparison.OrdinalIgnoreCase) ? null : name;
-    }
-
-    private static bool TryGetForegroundGameWindow(out nint handle, out string name, out bool isKnownGame)
-    {
-        handle = GetForegroundWindow();
-        name = string.Empty;
-        isKnownGame = false;
-        if (handle == nint.Zero || !IsGameCandidate(handle, out name, out isKnownGame))
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or NotSupportedException)
         {
-            handle = nint.Zero;
-            return false;
-        }
-        return true;
-    }
-
-    private static bool IsGameCandidate(nint handle, out string name, out bool isKnownGame)
-    {
-        name = string.Empty;
-        isKnownGame = false;
-        if (!IsWindowVisible(handle) || !GetWindowRect(handle, out var windowRect))
-        {
-            return false;
-        }
-
-        var width = Math.Max(0, windowRect.Right - windowRect.Left);
-        var height = Math.Max(0, windowRect.Bottom - windowRect.Top);
-        if (width < 320 || height < 240)
-        {
-            return false;
-        }
-
-        GetWindowThreadProcessId(handle, out var processId);
-        string processName;
-        try
-        {
-            using var process = Process.GetProcessById((int)processId);
-            processName = process.ProcessName;
-            if (NonCaptureProcesses.Contains(process.ProcessName))
-            {
-                return false;
-            }
-
-            name = string.IsNullOrWhiteSpace(process.MainWindowTitle)
-                ? process.ProcessName
-                : process.MainWindowTitle.Trim();
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-
-        var monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
-        var monitorInfo = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(monitor, ref monitorInfo))
-        {
-            return false;
-        }
-
-        var monitorWidth = Math.Max(1, monitorInfo.Monitor.Right - monitorInfo.Monitor.Left);
-        var monitorHeight = Math.Max(1, monitorInfo.Monitor.Bottom - monitorInfo.Monitor.Top);
-        var monitorCoverage = Math.Min(1d, (double)width * height / ((double)monitorWidth * monitorHeight));
-        isKnownGame = CaptureSelectionPolicy.IsKnownGameProcess(processName);
-        return CaptureSelectionPolicy.HasGameWindowSize(processName, width, height, monitorCoverage);
-    }
-
-    private static string? GetForegroundApplicationName()
-    {
-        var handle = GetForegroundWindow();
-        if (handle == nint.Zero)
-        {
-            return null;
-        }
-
-        GetWindowThreadProcessId(handle, out var processId);
-        try
-        {
-            using var process = Process.GetProcessById((int)processId);
-            return string.IsNullOrWhiteSpace(process.MainWindowTitle)
-                ? process.ProcessName
-                : process.MainWindowTitle.Trim();
-        }
-        catch (ArgumentException)
-        {
+            // Protected processes and windows which closed during enumeration.
             return null;
         }
     }
-
-    private const uint MonitorDefaultToNearest = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -193,14 +132,16 @@ public sealed class CaptureTargetService
         public int Bottom;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int Size;
-        public NativeRect Monitor;
-        public NativeRect Work;
-        public uint Flags;
-    }
+    private delegate bool EnumWindowsProc(nint window, nint parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, nint parameter);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint window, StringBuilder text, int length);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint window, StringBuilder text, int length);
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
@@ -209,17 +150,11 @@ public sealed class CaptureTargetService
     private static extern bool IsWindowVisible(nint window);
 
     [DllImport("user32.dll")]
-    private static extern bool IsWindow(nint window);
+    private static extern bool IsIconic(nint window);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint window, out NativeRect rect);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
-
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromWindow(nint window, uint flags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
 }

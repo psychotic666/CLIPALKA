@@ -35,14 +35,6 @@ public sealed class TrayNotificationService : IDisposable
     public event Action? SaveReplayRequested;
     public event Action? ExitRequested;
 
-    public void ShowInfo(string title, string message)
-    {
-        _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
-        _notifyIcon.BalloonTipTitle = title;
-        _notifyIcon.BalloonTipText = message;
-        _notifyIcon.ShowBalloonTip(3500);
-    }
-
     public void Dispose()
     {
         _notifyIcon.Visible = false;
@@ -51,6 +43,6 @@ public sealed class TrayNotificationService : IDisposable
         _icon.Dispose();
     }
 
-    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey)
-        => _menu.UpdateState(recording, replayReady, busy, recordHotkey, replayHotkey);
+    public void UpdateState(bool recording, bool replayReady, bool busy, string recordHotkey, string replayHotkey, bool recovering)
+        => _menu.UpdateState(recording, replayReady, busy, recordHotkey, replayHotkey, recovering);
 }

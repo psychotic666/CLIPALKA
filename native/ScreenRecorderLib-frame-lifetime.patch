@@ -1,0 +1,164 @@
+diff --git a/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp b/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
+index d80deec..cb5a3c7 100644
+--- a/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
++++ b/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
+@@ -34,7 +34,6 @@ WindowsGraphicsCapture::WindowsGraphicsCapture() :
+ 	m_IsInitialized(false),
+ 	m_MouseManager(nullptr),
+ 	m_QPCFrequency{ 0 },
+-	m_LastSampleReceivedTimeStamp{ 0 },
+ 	m_LastCaptureSessionRestart{ 0 },
+ 	m_CursorOffsetX(0),
+ 	m_CursorOffsetY(0),
+@@ -42,7 +41,6 @@ WindowsGraphicsCapture::WindowsGraphicsCapture() :
+ 	m_CursorScaleY(1.0)
+ {
+ 	RtlZeroMemory(&m_CurrentData, sizeof(m_CurrentData));
+-	m_NewFrameEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+ 	QueryPerformanceFrequency(&m_QPCFrequency);
+ }
+ 
+@@ -50,7 +48,6 @@ WindowsGraphicsCapture::~WindowsGraphicsCapture()
+ {
+ 	StopCapture();
+ 	SafeRelease(&m_CurrentData.Frame);
+-	CloseHandle(m_NewFrameEvent);
+ }
+ 
+ HRESULT WindowsGraphicsCapture::Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *pDevice)
+@@ -96,7 +93,7 @@ HRESULT WindowsGraphicsCapture::WriteNextFrameToSharedSurface(_In_ DWORD timeout
+ 		m_CurrentData.ContentSize = SIZE{ static_cast<long>(desc.Width),static_cast<long>(desc.Height) };
+ 		hr = S_OK;
+ 	}
+-	else if (m_LastSampleReceivedTimeStamp.QuadPart >= m_CurrentData.Timestamp.QuadPart) {
++	else if (m_frameSignal->timestamp.load() >= m_CurrentData.Timestamp.QuadPart) {
+ 		hr = GetNextFrame(timeoutMillis, &m_CurrentData);
+ 	}
+ 	if (m_closed) {
+@@ -217,26 +214,35 @@ HRESULT WindowsGraphicsCapture::StartCapture(_In_ RECORDING_SOURCE_BASE &recordi
+ 			// the frame pool was created on. This also means that the creating thread
+ 			// must have a DispatcherQueue. If you use this method, it's best not to do
+ 			// it on the UI thread. 
++			m_frameSignal = std::make_shared<FrameSignal>();
++			if (!m_frameSignal->ready) return HRESULT_FROM_WIN32(GetLastError());
+ 			m_framePool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, m_CaptureItem.Size());
+ 
++			m_closed.store(false);
+ 			m_session = m_framePool.CreateCaptureSession(m_CaptureItem);
+ 
+ 			if (IsGraphicsCaptureIsBorderRequiredPropertyAvailable()) {
+ 				m_session.IsBorderRequired(recordingSource.IsBorderRequired.value_or(true));
+ 			}
+ 
+-			m_framePool.FrameArrived({ this, &WindowsGraphicsCapture::OnFrameArrived });
++			m_frameRevoker = m_framePool.FrameArrived(winrt::auto_revoke,
++				[signal = m_frameSignal](auto const &, auto const &) noexcept {
++					LARGE_INTEGER now;
++					QueryPerformanceCounter(&now);
++					signal->timestamp.store(now.QuadPart);
++					SetEvent(signal->ready.get());
++				});
+ 
+ 			WINRT_ASSERT(m_session != nullptr);
+ 			if (IsGraphicsCaptureCursorCapturePropertyAvailable()) {
+ 				m_session.IsCursorCaptureEnabled(m_RecordingSource->IsCursorCaptureEnabled.value_or(true));
+ 			}
+ 			m_session.StartCapture();
+-			m_closed.store(false);
+ 		}
+ 		catch (winrt::hresult_error const &ex)
+ 		{
+ 			hr = ex.code();
++			StopCapture();
+ 			LOG_ERROR(L"Failed to create WindowsGraphicsCapture session: error is %ls", ex.message().c_str());
+ 		}
+ 	}
+@@ -251,7 +257,8 @@ HRESULT WindowsGraphicsCapture::StopCapture()
+ 	{
+ 		try
+ 		{
+-			m_session.Close();
++			m_frameRevoker.revoke();
++			if (m_session) m_session.Close();
+ 		}
+ 		catch (winrt::hresult_error const &ex)
+ 		{
+@@ -470,7 +477,7 @@ bool WindowsGraphicsCapture::IsRecordingSessionStale() const
+ {
+ 	LARGE_INTEGER currentTime;
+ 	QueryPerformanceCounter(&currentTime);
+-	double millisSinceLastFrameReceive = double(currentTime.QuadPart - m_LastSampleReceivedTimeStamp.QuadPart) / (m_QPCFrequency.QuadPart / 1000.0);
++	double millisSinceLastFrameReceive = double(currentTime.QuadPart - m_frameSignal->timestamp.load()) / (m_QPCFrequency.QuadPart / 1000.0);
+ 	if (millisSinceLastFrameReceive > 250) {
+ 		double millisSinceLastCaptureRestart = double(currentTime.QuadPart - m_LastCaptureSessionRestart.QuadPart) / (m_QPCFrequency.QuadPart / 1000.0);
+ 		if (millisSinceLastCaptureRestart > 500) {
+@@ -480,26 +487,23 @@ bool WindowsGraphicsCapture::IsRecordingSessionStale() const
+ 	return false;
+ }
+ 
+-void WindowsGraphicsCapture::OnFrameArrived(winrt::Direct3D11CaptureFramePool const &sender, winrt::IInspectable const &)
+-{
+-	QueryPerformanceCounter(&m_LastSampleReceivedTimeStamp);
+-	SetEvent(m_NewFrameEvent);
+-	if (m_session.IsCursorCaptureEnabled() != m_RecordingSource->IsCursorCaptureEnabled.value_or(true)) {
+-		m_session.IsCursorCaptureEnabled(m_RecordingSource->IsCursorCaptureEnabled.value_or(true));
+-	}
+-}
+-
+ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ GRAPHICS_FRAME_DATA *pData)
+ {
+ 	HRESULT hr = E_FAIL;
+ 	DWORD result = WAIT_OBJECT_0;
+-	if (pData->Timestamp.QuadPart >= m_LastSampleReceivedTimeStamp.QuadPart) {
+-		result = WaitForSingleObject(m_NewFrameEvent, timeoutMillis);
++	if (pData->Timestamp.QuadPart >= m_frameSignal->timestamp.load()) {
++		result = WaitForSingleObject(m_frameSignal->ready.get(), timeoutMillis);
+ 	}
+ 	if (result == WAIT_OBJECT_0) {
+ 		winrt::Direct3D11CaptureFrame frame = nullptr;
+ 		try
+ 		{
++			static const bool supportsCursor = IsGraphicsCaptureCursorCapturePropertyAvailable();
++			if (supportsCursor) {
++				const bool cursorEnabled = m_RecordingSource->IsCursorCaptureEnabled.value_or(true);
++				if (m_session.IsCursorCaptureEnabled() != cursorEnabled)
++					m_session.IsCursorCaptureEnabled(cursorEnabled);
++			}
+ 			frame = m_framePool.TryGetNextFrame();
+ 		}
+ 		catch (winrt::hresult_error const &ex)
+diff --git a/ScreenRecorderLibNative/WindowsGraphicsCapture.h b/ScreenRecorderLibNative/WindowsGraphicsCapture.h
+index 0a67aaf..f049570 100644
+--- a/ScreenRecorderLibNative/WindowsGraphicsCapture.h
++++ b/ScreenRecorderLibNative/WindowsGraphicsCapture.h
+@@ -20,7 +20,6 @@ public:
+ 	virtual inline std::wstring Name() override { return L"WindowsGraphicsCapture"; };
+ 
+ private:
+-	void OnFrameArrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender, winrt::Windows::Foundation::IInspectable const &args);
+ 	HRESULT GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ GRAPHICS_FRAME_DATA *pData);
+ 	HRESULT GetCaptureItem(_In_ RECORDING_SOURCE_BASE &recordingSource, _Out_ winrt::Windows::Graphics::Capture::GraphicsCaptureItem *item);
+ 	HRESULT RecreateFramePool(_Inout_ GRAPHICS_FRAME_DATA *pData, _In_ winrt::Windows::Graphics::SizeInt32 newSize);
+@@ -36,13 +35,19 @@ private:
+ 	float m_CursorScaleX;
+ 	float m_CursorScaleY;
+ 	bool m_IsInitialized;
+-	HANDLE m_NewFrameEvent;
++	// The frame pool can dispatch a pending notification after StopCapture.
++	// Each pool owns its signal until its last callback has returned.
++	struct FrameSignal {
++		winrt::handle ready{ CreateEvent(nullptr, FALSE, FALSE, nullptr) };
++		std::atomic<LONGLONG> timestamp{ 0 };
++	};
++	std::shared_ptr<FrameSignal> m_frameSignal;
++	winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool::FrameArrived_revoker m_frameRevoker;
+ 	bool m_HaveDeliveredFirstFrame;
+ 	std::atomic<bool> m_closed;
+ 	RECT m_LastFrameRect;
+ 	GRAPHICS_FRAME_DATA m_CurrentData;
+ 	LARGE_INTEGER m_QPCFrequency;
+-	LARGE_INTEGER m_LastSampleReceivedTimeStamp;
+ 	LARGE_INTEGER m_LastCaptureSessionRestart;
+ 
+ };
+\ No newline at end of file

@@ -5,59 +5,54 @@ namespace Clipalka.Core.Tests;
 public sealed class CaptureSelectionPolicyTests
 {
     [Theory]
-    [InlineData("RobloxPlayerBeta", 640, 480, 0.08, true)]
-    [InlineData("robloxplayerbeta", 1280, 720, 0.25, true)]
-    [InlineData("Windows10Universal", 640, 480, 0.08, true)]
-    [InlineData("RobloxPlayerBeta", 0, 0, 0, false)]
-    [InlineData("RobloxPlayerBeta", 200, 100, 0.01, false)]
-    [InlineData("OtherGame", 640, 480, 0.08, false)]
-    [InlineData("OtherGame", 1280, 720, 0.40, true)]
-    [InlineData("RobloxPlayerBetaLauncher", 640, 480, 0.08, false)]
-    public void WindowedRoblox_DoesNotRequireThirtyPercentOfMonitor(
-        string process, int width, int height, double coverage, bool expected) =>
-        Assert.Equal(expected, CaptureSelectionPolicy.HasGameWindowSize(process, width, height, coverage));
+    [InlineData(640, 480, true)]
+    [InlineData(320, 240, true)]
+    [InlineData(0, 0, false)]
+    [InlineData(200, 100, false)]
+    public void WindowedGame_DoesNotRequireThirtyPercentOfMonitor(int width, int height, bool expected) =>
+        Assert.Equal(expected, CaptureSelectionPolicy.HasGameWindowSize(width, height));
 
     [Theory]
-    [InlineData(true, true, false, true)] // Recognized Roblox replaces a pinned launcher.
-    [InlineData(true, true, true, false)] // Same game must not restart every timer tick.
-    [InlineData(false, false, false, false)] // Alt+Tab to desktop keeps game capture.
-    [InlineData(true, false, false, false)] // A heuristic match cannot displace a live game.
-    public void ReplayTarget_RecognizedGameCanReplacePinnedWindow(
-        bool candidateIsApplication, bool knownGame, bool sameWindow, bool expected) =>
+    [InlineData("RobloxPlayerBeta")]
+    [InlineData("robloxplayerbeta")]
+    [InlineData("Windows10Universal")]
+    [InlineData("FortniteClient-Win64-Shipping")]
+    [InlineData("RocketLeague")]
+    [InlineData("CS2")]
+    [InlineData("dota2")]
+    [InlineData("Hearthstone")]
+    public void RecognizesGameEvenWhenWindowsProtectsItsExecutable(string process) =>
+        Assert.True(CaptureSelectionPolicy.IsGameWindow(process, "Window", () => throw new UnauthorizedAccessException()));
+
+    [Theory]
+    [InlineData("ExitLag", "UnityWndClass")]
+    [InlineData("exitlagpmservice", "UnrealWindow")]
+    [InlineData("ChatGPT", "Window")]
+    [InlineData("ChatGPTDesktop", "Chrome_WidgetWin_1")]
+    [InlineData("Codex", "Window")]
+    [InlineData("RobloxPlayerBetaLauncher", "Window")]
+    [InlineData("HearthstoneDeckTracker", "Window")]
+    [InlineData("GameOverlayUI", "Window")]
+    public void UtilitiesDoNotQualifyEvenInGameFolder(string process, string windowClass) =>
+        Assert.False(CaptureSelectionPolicy.IsGameWindow(process, windowClass, () => @"C:\Steam\steamapps\common\SomeGame\tool.exe"));
+
+    [Fact]
+    public void UnlistedWindowsNeedGameEvidence()
+    {
+        Assert.False(CaptureSelectionPolicy.IsGameWindow("DesktopApp", "Window", () => null));
+        Assert.True(CaptureSelectionPolicy.IsGameWindow("OtherGame", "UnityWndClass", () => null));
+        Assert.True(CaptureSelectionPolicy.IsGameWindow("OtherGame", "Window", () => @"C:\Steam\steamapps\common\Game\Game.exe"));
+    }
+
+    [Theory]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(true, true, true, true, false)]
+    [InlineData(true, true, false, false, false)]
+    [InlineData(true, false, false, false, true)]
+    [InlineData(false, true, true, false, true)]
+    [InlineData(false, true, false, false, false)]
+    public void ReplayFollowsGameChangesAndKeepsLiveGameOnAltTab(
+        bool currentIsApplication, bool currentIsAlive, bool candidateIsApplication, bool sameWindow, bool expected) =>
         Assert.Equal(expected, CaptureSelectionPolicy.ShouldReplaceReplayTarget(
-            true, true, candidateIsApplication, knownGame, sameWindow));
-
-    [Theory]
-    [InlineData(CapturePurpose.ManualRecording, true, true, true)]
-    [InlineData(CapturePurpose.ManualRecording, true, false, false)]
-    [InlineData(CapturePurpose.ManualRecording, false, true, false)]
-    [InlineData(CapturePurpose.ReplayBuffer, true, true, true)]
-    public void ShouldCaptureForegroundWindow_UsesWindowOnlyForActiveManualGame(
-        CapturePurpose purpose,
-        bool autoCaptureGame,
-        bool isForegroundGame,
-        bool expected)
-    {
-        var actual = CaptureSelectionPolicy.ShouldCaptureForegroundWindow(
-            purpose, autoCaptureGame, isForegroundGame);
-
-        Assert.Equal(expected, actual);
-    }
-
-    [Theory]
-    [InlineData(true, true, false, false)]
-    [InlineData(true, false, false, true)]
-    [InlineData(false, true, true, true)]
-    [InlineData(false, true, false, false)]
-    public void ShouldReplaceReplayTarget_KeepsLiveGameAndPromotesDisplayToGame(
-        bool currentIsApplication,
-        bool currentIsAlive,
-        bool candidateIsApplication,
-        bool expected)
-    {
-        var actual = CaptureSelectionPolicy.ShouldReplaceReplayTarget(
-            currentIsApplication, currentIsAlive, candidateIsApplication);
-
-        Assert.Equal(expected, actual);
-    }
+            currentIsApplication, currentIsAlive, candidateIsApplication, sameWindow));
 }
