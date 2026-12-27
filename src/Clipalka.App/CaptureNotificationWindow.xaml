@@ -1,27 +1,42 @@
 <Window x:Class="Clipalka.App.CaptureNotificationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="388" Height="120" SizeToContent="Manual"
+        Width="410" Height="96" SizeToContent="Manual"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         Background="Transparent" ShowInTaskbar="False" ShowActivated="False"
         Topmost="True" Focusable="False">
-    <Border x:Name="ToastRoot" Margin="10" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
-            BorderThickness="1" CornerRadius="14" IsHitTestVisible="False">
-        <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.35"/></Border.Effect>
-        <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="64"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border x:Name="AccentBar" Background="{StaticResource AccentBrush}" CornerRadius="14,0,0,14"/>
-            <Border Grid.Column="1" Width="40" Height="40" CornerRadius="12" Background="{StaticResource InputBrush}" VerticalAlignment="Center">
-                <Path x:Name="IconPath" Style="{StaticResource StudioIcon}" Data="{StaticResource CheckIcon}" Stroke="{StaticResource AccentHoverBrush}" Width="22" Height="22"/>
-            </Border>
-            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,18,0">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="CLIPALKA" Foreground="{StaticResource SubtleBrush}" FontSize="10" FontWeight="SemiBold"/>
-                    <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="{StaticResource SuccessBrush}" Margin="8,0,0,0"/>
-                </StackPanel>
-                <TextBlock x:Name="TitleText" Text="Replay сохранён" FontSize="14" FontWeight="SemiBold" Margin="0,5,0,0"/>
-                <TextBlock x:Name="MessageText" Text="Последние 30 секунд готовы" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+    <Grid IsHitTestVisible="False">
+        <Grid x:Name="TurboReplay" Visibility="Collapsed" Margin="18,10">
+            <Grid RenderTransform="{StaticResource TurboSlope}" RenderTransformOrigin=".5,.5">
+                <Grid.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity=".45"/></Grid.Effect>
+                <Border Background="{StaticResource TurboBrush}"/>
+                <Border HorizontalAlignment="Right" Width="83" Background="#1B1529"/>
+                <Border HorizontalAlignment="Right" Width="81" BorderBrush="#C6A9FF" BorderThickness="3,0,0,0"/>
+                <Border HorizontalAlignment="Right" Width="74" BorderBrush="#C6A9FF" BorderThickness="3,0,0,0"/>
+            </Grid>
+            <Grid HorizontalAlignment="Left" Margin="10,0,87,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="31"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Path x:Name="ReplayGlyph" Stroke="#1A122C" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      Data="M11,2 A9,9 0 1 1 2,11" Width="22" Height="22" RenderTransformOrigin=".5,.5">
+                    <Path.RenderTransform><RotateTransform x:Name="Spin"/></Path.RenderTransform>
+                </Path>
+                <TextBlock x:Name="ReplayTitle" Grid.Column="1" Style="{StaticResource TurboType}" Foreground="#19112B" FontSize="15" Text="СОХРАНЯЕМ…"/>
+            </Grid>
+            <TextBlock x:Name="DurationLabel" Style="{StaticResource TurboType}" Foreground="#EADCFF" FontSize="15" HorizontalAlignment="Right" Margin="0,0,14,0"/>
+        </Grid>
+        <Grid x:Name="Details" Margin="22,10">
+            <Grid RenderTransform="{StaticResource TurboSlope}" RenderTransformOrigin=".5,.5">
+                <Border Background="#1A1724" BorderBrush="#55496E" BorderThickness="1"/>
+                <Border x:Name="AccentBar" HorizontalAlignment="Left" Width="56" Background="{StaticResource TurboBrush}"/>
+                <Border x:Name="AccentGap" HorizontalAlignment="Left" Margin="49,0,0,0" Width="4" Background="#1A1724"/>
+            </Grid>
+            <Path x:Name="IconPath" HorizontalAlignment="Left" Margin="14,0" Style="{StaticResource StudioIcon}" Stroke="#19112B" StrokeThickness="2.2"/>
+            <Image x:Name="AppMark" Visibility="Collapsed" Source="Assets/clipalka-icon.png" Width="40" Height="40"
+                   Margin="19,0,0,0" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <StackPanel Margin="72,0,22,0" VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" Style="{StaticResource TurboType}" FontSize="16" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="MessageText" Foreground="#D0CADE" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
             </StackPanel>
         </Grid>
-    </Border>
+    </Grid>
 </Window>

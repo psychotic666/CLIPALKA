@@ -47,7 +47,7 @@ public sealed class RecordingService : IAsyncDisposable
                 await File.WriteAllTextAsync(Path.Combine(path, "README.txt"),
                     "CLIPALKA diagnostic capture — local files only. Contains private voice and screen recordings. Review before sharing.\n" +
                     "*-microphone-premix.wav: microphone AFTER SRL resampling/ForceMono/volume, BEFORE mixing and AAC. Not raw Sonar input.\n" +
-                    "*-system-premix.wav: system audio before mixing. *-mix-pre-aac.wav: combined PCM before AAC. PCM16 stereo 48000 Hz.\n" +
+                    "*-system-premix.wav and optional *-chat-premix.wav: playback before mixing. *-mix-pre-aac.wav: combined PCM before AAC. PCM16 stereo 48000 Hz.\n" +
                     "WAV files concatenate callback packets; compare events.jsonl for timing and dropped packets in writer-summary.json.\n" +
                     "buffer_*.mp4: original recorder segments. snapshot_*.mp4: growing-file snapshot used by export (may be incomplete).\n" +
                     "Replay*.mp4 / game-named MP4: exported replay. frame timestamps are callback Unix milliseconds, not MP4 PTS.\n" +
@@ -55,7 +55,8 @@ public sealed class RecordingService : IAsyncDisposable
                 _diagnostics.Log("diagnostic-start", new { version = typeof(RecordingService).Assembly.GetName().Version?.ToString(),
                     os = Environment.OSVersion.ToString(), runtime = Environment.Version.ToString(),
                     settings.FramesPerSecond, settings.ReplaySeconds, settings.InputAudioDeviceId, settings.OutputAudioDeviceId,
-                    settings.MicrophoneVolumePercent, settings.OutputVolumePercent, settings.DisplayDeviceName, microphoneMuted = _microphoneMuted });
+                    settings.MicrophoneVolumePercent, settings.OutputVolumePercent, settings.CaptureSonarChat,
+                    settings.ChatVolumePercent, settings.DisplayDeviceName, microphoneMuted = _microphoneMuted });
                 var target = _captureTargets.Resolve(settings, CapturePurpose.ReplayBuffer);
                 _replaySession = await StartSessionAsync(settings, target, CreateReplayTemporaryPath(), true);
                 _diagnosticStop = new CancellationTokenSource();
@@ -142,6 +143,7 @@ public sealed class RecordingService : IAsyncDisposable
 
     public bool IsRecording => _manualSession is { HasFailed: false };
     public bool IsReplayBuffering => _replaySession is { HasEnded: false };
+    public bool HasChatSource => (_manualSession ?? _replaySession) is { HasEnded: false, ChatAudio: not null };
     public bool IsMicrophoneMuted => _microphoneMuted;
     public string? RecordingCaptureName => _manualSession?.Target.Name;
     public TimeSpan RecordingElapsed => _manualSession?.Elapsed ?? TimeSpan.Zero;
@@ -384,8 +386,9 @@ public sealed class RecordingService : IAsyncDisposable
         {
             var microphone = CaptureSettingsPolicy.Gain(settings.MicrophoneVolumePercent);
             var output = CaptureSettingsPolicy.Gain(settings.OutputVolumePercent);
+            var chat = CaptureSettingsPolicy.Gain(settings.ChatVolumePercent);
             var sessions = new[] { _manualSession, _replaySession }.OfType<RecordingSession>().Where(session => !session.HasFailed).ToArray();
-            var starts = sessions.Select(session => (Mic: session.MicrophoneVolume, Output: session.OutputVolume)).ToArray();
+            var starts = sessions.Select(session => (Mic: session.MicrophoneVolume, Output: session.OutputVolume, Chat: session.ChatVolume)).ToArray();
             // A short ramp avoids a discontinuity when changing gain on a nonzero sample.
             for (var step = 1; step <= 8; step++)
             {
@@ -394,11 +397,12 @@ public sealed class RecordingService : IAsyncDisposable
                     var session = sessions[i];
                     session.MicrophoneVolume = CaptureSettingsPolicy.InterpolateGain(starts[i].Mic, microphone, step, 8);
                     session.OutputVolume = CaptureSettingsPolicy.InterpolateGain(starts[i].Output, output, step, 8);
+                    session.ChatVolume = CaptureSettingsPolicy.InterpolateGain(starts[i].Chat, chat, step, 8);
                     ApplyMicrophoneState(session);
                 }
                 if (step < 8) await Task.Delay(15);
             }
-            _diagnostics?.Log("audio-gain-applied", new { microphone, output, restarted = false });
+            _diagnostics?.Log("audio-gain-applied", new { microphone, output, chat, restarted = false });
         }
         finally { _gate.Release(); }
     }
@@ -430,6 +434,23 @@ public sealed class RecordingService : IAsyncDisposable
         if (failures.Count > 0) throw new AggregateException("Не все записи завершены корректно.", failures);
     }
 
+    private LoopbackAudioSource? CreateChatSource(AppSettings settings, string? primaryId)
+    {
+        if (!settings.CaptureSonarChat) return null;
+        try
+        {
+            var outputs = new DeviceCatalogService().GetOutputDevices();
+            var chat = CaptureSettingsPolicy.AdditionalChatOutput(outputs, primaryId);
+            if (chat is not null)
+                return new LoopbackAudioSource(chat.Id) { Volume = VolumeFromPercent(settings.ChatVolumePercent) };
+        }
+        catch (COMException error)
+        {
+            _diagnostics?.Log("chat-unavailable", new { error = error.Message });
+        }
+        return null;
+    }
+
     private RecordingSession CreateSession(
         AppSettings settings,
         CaptureTarget target,
@@ -440,6 +461,7 @@ public sealed class RecordingService : IAsyncDisposable
         var outputAudio = string.IsNullOrWhiteSpace(settings.OutputAudioDeviceId)
             ? LoopbackAudioSource.Default
             : new LoopbackAudioSource(settings.OutputAudioDeviceId);
+        var chatAudio = CreateChatSource(settings, outputAudio?.DeviceName);
         var microphone = string.IsNullOrWhiteSpace(settings.InputAudioDeviceId)
             ? CaptureAudioSource.Default
             : new CaptureAudioSource(settings.InputAudioDeviceId);
@@ -468,6 +490,9 @@ public sealed class RecordingService : IAsyncDisposable
         {
             audioOptions.AudioSources.Add(outputAudio);
         }
+
+        if (chatAudio is not null)
+            audioOptions.AudioSources.Add(chatAudio);
 
         if (microphone is not null)
         {
@@ -516,11 +541,12 @@ public sealed class RecordingService : IAsyncDisposable
 
         var recorder = Recorder.CreateRecorder(options);
         var probe = _diagnostics is null ? null : new RecorderDiagnosticProbe(recorder, _diagnostics,
-            Path.GetFileNameWithoutExtension(outputPath), microphone?.ID, outputAudio?.ID);
+            Path.GetFileNameWithoutExtension(outputPath), microphone?.ID, outputAudio?.ID, chatAudio?.ID);
         _diagnostics?.Log("session-created", new { outputPath, target = target.Name, target.IsApplication,
             microphoneId = microphone?.ID, outputId = outputAudio?.ID, microphoneDevice = microphone?.DeviceName,
             outputDevice = outputAudio?.DeviceName, forceMono = microphone?.ForceMono, settings.FramesPerSecond,
             microphoneVolume = microphone?.Volume, outputVolume = outputAudio?.Volume,
+            chatId = chatAudio?.ID, chatDevice = chatAudio?.DeviceName, chatVolume = chatAudio?.Volume,
             requestedBitrate = RecordingQualityProfile.VideoBitrateFor(settings.FramesPerSecond) });
         return new RecordingSession(
             recorder,
@@ -529,7 +555,10 @@ public sealed class RecordingService : IAsyncDisposable
             target,
             VolumeFromPercent(settings.MicrophoneVolumePercent), probe, _diagnostics,
             error => StatusChanged?.Invoke(this, "Ошибка захвата: " + error))
-        { OutputAudio = outputAudio, OutputVolume = VolumeFromPercent(settings.OutputVolumePercent) };
+        {
+            OutputAudio = outputAudio, OutputVolume = VolumeFromPercent(settings.OutputVolumePercent),
+            ChatAudio = chatAudio, ChatVolume = VolumeFromPercent(settings.ChatVolumePercent)
+        };
     }
 
     private async Task<RecordingSession> StartSessionAsync(AppSettings settings, CaptureTarget target, string path, bool replay)
@@ -558,7 +587,7 @@ public sealed class RecordingService : IAsyncDisposable
 
     private void ApplyMicrophoneState(RecordingSession? session)
     {
-        if (session is null || (session.Microphone is null && session.OutputAudio is null))
+        if (session is null || (session.Microphone is null && session.OutputAudio is null && session.ChatAudio is null))
         {
             return;
         }
@@ -573,6 +602,11 @@ public sealed class RecordingService : IAsyncDisposable
         {
             session.OutputAudio.Volume = session.OutputVolume;
             builder.SetUpdatedAudioSource(session.OutputAudio);
+        }
+        if (session.ChatAudio is not null)
+        {
+            session.ChatAudio.Volume = session.ChatVolume;
+            builder.SetUpdatedAudioSource(session.ChatAudio);
         }
         builder.Apply();
     }
@@ -774,6 +808,8 @@ public sealed class RecordingService : IAsyncDisposable
         public float MicrophoneVolume { get; set; }
         public float OutputVolume { get; set; }
         public LoopbackAudioSource? OutputAudio { get; init; }
+        public float ChatVolume { get; set; }
+        public LoopbackAudioSource? ChatAudio { get; init; }
         private readonly System.Diagnostics.Stopwatch _elapsed = new();
         public TimeSpan Elapsed => _elapsed.Elapsed;
 

@@ -9,6 +9,7 @@ public enum CaptureNotificationKind
     Replay,
     Success,
     Microphone,
+    BackgroundHint,
     Error
 }
 
@@ -31,10 +32,37 @@ public sealed class CaptureNotificationService : IDisposable
             return;
         }
 
-        _currentWindow?.Dismiss();
         PlaySound(kind);
+        ShowWindow(new CaptureNotificationWindow(kind, title, message));
+    }
 
-        var window = new CaptureNotificationWindow(kind, title, message);
+    public bool TryShowBackgroundHint()
+    {
+        _dispatcher.VerifyAccess();
+        // A one-time hint should never replace a clip export or an error.
+        if (_currentWindow is not null) return false;
+        ShowWindow(CaptureNotificationWindow.CreateBackgroundHint());
+        return true;
+    }
+
+    public void ShowReplay(string duration, bool saved)
+    {
+        _dispatcher.VerifyAccess();
+        if (saved)
+        {
+            PlaySound(CaptureNotificationKind.Success);
+            if (_currentWindow is { IsSavingReplay: true } pending)
+            {
+                pending.CompleteReplay(duration);
+                return;
+            }
+        }
+        ShowWindow(new CaptureNotificationWindow(duration, saved));
+    }
+
+    private void ShowWindow(CaptureNotificationWindow window)
+    {
+        _currentWindow?.Dismiss();
         _currentWindow = window;
         window.Closed += (_, _) =>
         {

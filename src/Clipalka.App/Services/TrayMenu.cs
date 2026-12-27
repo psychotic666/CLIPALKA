@@ -10,7 +10,7 @@ namespace Clipalka.App.Services;
 internal sealed class TrayMenu : ContextMenuStrip
 {
     private readonly Font _bodyFont = new("Segoe UI", 10.5f);
-    private readonly Font _brandFont = new("Segoe UI", 9.5f, FontStyle.Bold);
+    private readonly Font _brandFont = new("Segoe UI Black", 10f, FontStyle.Italic);
     private readonly Font _captionFont = new("Segoe UI", 9f);
     private readonly List<Image> _artwork = [];
     private readonly ToolStripLabel _status;

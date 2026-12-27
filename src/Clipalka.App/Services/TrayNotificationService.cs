@@ -35,14 +35,6 @@ public sealed class TrayNotificationService : IDisposable
     public event Action? SaveReplayRequested;
     public event Action? ExitRequested;
 
-    public void ShowInfo(string title, string message)
-    {
-        _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
-        _notifyIcon.BalloonTipTitle = title;
-        _notifyIcon.BalloonTipText = message;
-        _notifyIcon.ShowBalloonTip(3500);
-    }
-
     public void Dispose()
     {
         _notifyIcon.Visible = false;

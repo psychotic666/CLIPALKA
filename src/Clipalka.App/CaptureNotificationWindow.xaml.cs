@@ -15,6 +15,36 @@ public partial class CaptureNotificationWindow : Window
     private const int WsExNoActivate = 0x08000000;
     private const uint WdaExcludeFromCapture = 0x00000011;
     private bool _isDismissing;
+    public bool IsSavingReplay { get; private set; }
+
+    internal static CaptureNotificationWindow CreateBackgroundHint() =>
+        new(Services.CaptureNotificationKind.BackgroundHint,
+            "CLIPALKA работает в фоне", "Дважды нажми на значок в трее,\nчтобы открыть приложение.");
+
+    public CaptureNotificationWindow(string duration, bool saved)
+        : this(Services.CaptureNotificationKind.Replay, "", "")
+    {
+        Width = 315;
+        Height = 73;
+        Details.Visibility = Visibility.Collapsed;
+        TurboReplay.Visibility = Visibility.Visible;
+        IsSavingReplay = true;
+        DurationLabel.Text = duration;
+        if (saved) CompleteReplay(duration);
+    }
+
+    public void CompleteReplay(string duration)
+    {
+        IsSavingReplay = false;
+        Spin.BeginAnimation(RotateTransform.AngleProperty, null);
+        ReplayGlyph.Data = (Geometry)FindResource("CheckIcon");
+        ReplayTitle.Text = "КЛИП СОХРАНЁН";
+        DurationLabel.Text = duration;
+        if (!IsLoaded) return;
+        if (SystemParameters.ClientAreaAnimation)
+            ReplayGlyph.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)));
+        DismissAfterDelay();
+    }
 
     public CaptureNotificationWindow(
         Services.CaptureNotificationKind kind,
@@ -48,13 +78,13 @@ public partial class CaptureNotificationWindow : Window
         SetWindowDisplayAffinity(handle, WdaExcludeFromCapture);
     }
 
-    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         PositionOnActiveScreen();
         var targetLeft = Left;
         if (SystemParameters.ClientAreaAnimation)
         {
-            Left += 20;
+            Left += TurboReplay.Visibility == Visibility.Visible ? ActualWidth + 32 : 20;
             Opacity = 0;
             BeginAnimation(LeftProperty, new DoubleAnimation(Left, targetLeft, TimeSpan.FromMilliseconds(180))
             {
@@ -63,6 +93,18 @@ public partial class CaptureNotificationWindow : Window
             BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)));
         }
 
+        if (IsSavingReplay)
+        {
+            if (SystemParameters.ClientAreaAnimation)
+                Spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(840))
+                    { RepeatBehavior = RepeatBehavior.Forever });
+            return;
+        }
+        DismissAfterDelay();
+    }
+
+    private async void DismissAfterDelay()
+    {
         await Task.Delay(2800);
         if (_isDismissing)
         {
@@ -89,24 +131,29 @@ public partial class CaptureNotificationWindow : Window
         var topLeft = fromDevice.Transform(new Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
         var bottomRight = fromDevice.Transform(new Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
         Left = bottomRight.X - ActualWidth - 22;
-        Top = topLeft.Y + 22;
+        Top = AppMark.Visibility == Visibility.Visible
+            ? bottomRight.Y - ActualHeight - 12
+            : topLeft.Y + 22;
     }
 
     private void ApplyKind(Services.CaptureNotificationKind kind)
     {
-        var (color, icon) = kind switch
+        if (kind == Services.CaptureNotificationKind.BackgroundHint)
         {
-            Services.CaptureNotificationKind.Recording => ("DangerBrush", "CaptureIcon"),
-            Services.CaptureNotificationKind.Replay => ("AccentHoverBrush", "ClockIcon"),
-            Services.CaptureNotificationKind.Success => ("SuccessBrush", "CheckIcon"),
-            Services.CaptureNotificationKind.Microphone => ("AccentHoverBrush", "MicIcon"),
-            Services.CaptureNotificationKind.Error => ("DangerBrush", "WarningIcon"),
-            _ => ("AccentHoverBrush", "CheckIcon")
+            IconPath.Visibility = AccentBar.Visibility = AccentGap.Visibility = Visibility.Collapsed;
+            AppMark.Visibility = Visibility.Visible;
+            return;
+        }
+        var icon = kind switch
+        {
+            Services.CaptureNotificationKind.Recording => "CaptureIcon",
+            Services.CaptureNotificationKind.Replay => "ClockIcon",
+            Services.CaptureNotificationKind.Microphone => "MicIcon",
+            Services.CaptureNotificationKind.Error => "WarningIcon",
+            _ => "CheckIcon"
         };
-        var brush = (Brush)FindResource(color);
-        AccentBar.Background = brush;
-        StatusDot.Fill = brush;
-        IconPath.Stroke = brush;
+        if (kind == Services.CaptureNotificationKind.Error)
+            AccentBar.Background = (Brush)FindResource("DangerBrush");
         IconPath.Data = (Geometry)FindResource(icon);
     }
 
